@@ -1,5 +1,7 @@
 # DAEG — φ-harmonic Optimizer Ecosystem
 
+Drop-in Adam replacement with three levels of gradient modulation (mechanics, context, cognition), merged from the pure/hybrid/resonant/psyche research lines into one package.
+
 Copyright (c) 2026 Pavlov Kirill Leonidovich <itorusat@gmail.com>
 All rights reserved. See LICENSE.
 
@@ -122,6 +124,13 @@ python -m pytest tests/ -v
 ```
 
 35 tests, all passing. Real assertions only — no synthetic/decorative checks.
+
+## Status
+
+Production-ready. Merged and stress-tested from four separate research
+repos (daeg-pure, daeg-hybrid, daeg-resonant, daeg-psyche); the memory
+overflow bug above was caught and fixed during that merge, verified on
+a real 20000-step run, not just a unit test in isolation.
 
 ## Contact
 
