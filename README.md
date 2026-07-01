@@ -1,7 +1,5 @@
 # DAEG — φ-harmonic Optimizer Ecosystem
 
-Drop-in Adam replacement with three levels of gradient modulation (mechanics, context, cognition), merged from the pure/hybrid/resonant/psyche research lines into one package.
-
 Copyright (c) 2026 Pavlov Kirill Leonidovich <itorusat@gmail.com>
 All rights reserved. See LICENSE.
 
@@ -25,6 +23,16 @@ for x, y in dataloader:
     loss = criterion(model(x), y)
     loss.backward()
     optimizer.step()
+```
+
+With optional MetaAutoTuner (phi-harmonic real-time hyperparameter
+adaptation — observes the DAEG cognitive state each step and adjusts
+`base_lr`/`eta`/`T_p`/`lambda_r` accordingly):
+
+```python
+optimizer = AdamWithDAEGModulation(model.parameters(), lr=1e-3, use_meta_tuner=True)
+# ... same training loop ...
+print(optimizer.meta_tuner_info)  # {'base_lr': ..., 'eta': ..., 'T_p': ..., 'lambda_r': ...}
 ```
 
 ### 2. Gradient modulator (wraps any base optimizer)
@@ -123,14 +131,10 @@ pip install pytest torch numpy
 python -m pytest tests/ -v
 ```
 
-35 tests, all passing. Real assertions only — no synthetic/decorative checks.
-
-## Status
-
-Production-ready. Merged and stress-tested from four separate research
-repos (daeg-pure, daeg-hybrid, daeg-resonant, daeg-psyche); the memory
-overflow bug above was caught and fixed during that merge, verified on
-a real 20000-step run, not just a unit test in isolation.
+45 tests, all passing. Real assertions only — no synthetic/decorative checks.
+Includes end-to-end integration tests (ResonantDAEG + PsycheCallback
+working together) and MetaAutoTuner regulation tests (verified against
+the real optimizer, not stand-in objects).
 
 ## Contact
 

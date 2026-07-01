@@ -57,6 +57,7 @@ from daeg._constants import PHI, PHI_INV
 from daeg.continuum import Continuum
 from daeg.oscillators import PhiOscillator
 from daeg.states import DAEGState
+from daeg.meta_tuner import MetaAutoTuner
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,7 @@ class AdamWithDAEGModulation(Optimizer):
         weight_decay=0,
         amsgrad=False,
         debug=False,
+        use_meta_tuner=False,
     ):
         if lr < 0.0:
             raise ValueError(f"Invalid learning rate: {lr}")
@@ -130,6 +132,18 @@ class AdamWithDAEGModulation(Optimizer):
         self.continuum = Continuum()
         self.state_manager = DAEGState()
         self.oscillator = PhiOscillator(n_freqs=8, method="cantor")
+
+        # ── MetaAutoTuner: optional phi-harmonic autoregulator ──────────────────
+        # When enabled, observes (state, grad_std, loss) each step and adapts
+        # base_lr in real time. Disabled by default -- opt-in, identical
+        # behaviour to before when use_meta_tuner=False.
+        if use_meta_tuner:
+            self.meta_tuner = MetaAutoTuner(
+                init_lr=lr, init_eta=0.5, init_T_p=12.0,
+                init_lambda_r=1.0, min_dwell=3,
+            )
+        else:
+            self.meta_tuner = None
 
         # rubber damping state (relative-anomaly pattern, mirrors PURE auto-rubber)
         self.lam_r_base = 0.5
@@ -246,6 +260,15 @@ class AdamWithDAEGModulation(Optimizer):
             self.g_daeg = self._compute_g_daeg(total_norm)
         self.prev_grad_norm = total_norm
 
+        # ── 4b. MetaAutoTuner: adapt base_lr in real time (opt-in) ──────────────
+        if self.meta_tuner is not None:
+            loss_val = float(loss.item()) if loss is not None else float(self.confidence)
+            tuner_adj = self.meta_tuner.step(self.current_state, self.grad_std, loss_val)
+            if tuner_adj and "base_lr" in tuner_adj:
+                new_lr = tuner_adj["base_lr"]
+                for group in self.param_groups:
+                    group["lr"] = new_lr
+
         if self.debug:
             logger.debug(
                 "DAEG step=%d state=%s alpha=%.4f beta=%.4f confidence=%.4f "
@@ -307,6 +330,13 @@ class AdamWithDAEGModulation(Optimizer):
                 p.addcdiv_(exp_avg, denom, value=-step_size * self.g_daeg)
 
         return loss
+
+    @property
+    def meta_tuner_info(self) -> dict:
+        """Current MetaAutoTuner parameters, or {} if disabled."""
+        if self.meta_tuner is None:
+            return {}
+        return self.meta_tuner.get_params()
 
     def telemetry_snapshot(self) -> dict:
         """Return a JSON-serialisable snapshot of the current telemetry attrs.

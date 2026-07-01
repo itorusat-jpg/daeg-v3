@@ -7,7 +7,7 @@ Unauthorized use, copying or distribution is strictly prohibited.
 See LICENSE file for details.
 
 Three levels, one codebase:
-    Mechanics — DAEGOptimizer, AdamWithDAEGModulation
+    Mechanics — DAEGOptimizer, AdamWithDAEGModulation (+ optional MetaAutoTuner)
     Context   — ResonantDAEG
     Cognition — PsycheHypernetwork
 """
@@ -23,7 +23,7 @@ from daeg.memory      import DAEGMemory
 from daeg.configs     import CONFIG_DEFAULT, CONFIG_MASTER
 from daeg._constants  import PHI, PHI_INV, PHI_SQ
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 __author__  = "Pavlov Kirill Leonidovich"
 __email__   = "itorusat@gmail.com"
 
