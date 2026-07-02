@@ -30,14 +30,22 @@ Bio-mimetic rationale:
 State → adjustment mapping:
   UNCERT   → T_p *= φ⁻¹  and  eta += φ⁻²     (escape: new rhythm + more sensitivity)
   SURPRISE → lambda_r *= φ                     (absorb variance: stronger rubber)
-  PRIDE    → base_lr *= φ⁻¹                   (reduce step: don't overfit confidence)
-  FOOL     → base_lr *= φ                     (escape low-grad: bigger step)
+  PRIDE    → eta -= φ⁻²                       (overconfident: brake sensitivity only)
+  FOOL     → base_lr *= φ, once dwell >= min_dwell_lr (escape low-grad: bigger step)
   INIT     → T_p *= φ                         (slow oscillation: consolidate)
   CURIOUS  → eta -= φ⁻²                       (gentle brake on exploration)
   LEARN    → (no change — warmup is handled by R4)
   BALANCE  → (no change — equilibrium)
   CONF     → (no change — healthy confidence)
-  OVER     → base_lr *= φ⁻¹  and  eta *= φ⁻¹  (double brake: overexcited)
+  OVER     → eta -= φ⁻¹                       (overexcited: stronger brake, sensitivity only)
+
+  base_lr is only ever touched from FOOL, and only once the state has been
+  held for min_dwell_lr consecutive steps (default 8, one Fibonacci step
+  past the structural min_dwell=3 gate). PRIDE/OVER used to also scale
+  base_lr; that fired on every noisy transition into those states (including
+  ones lasting only min_dwell steps) and produced multiplicative lr swings
+  in the middle of otherwise-converging training. They now only adjust eta
+  (reaction sensitivity), matching the existing CURIOUS pattern.
 """
 import numpy as np
 
@@ -79,6 +87,7 @@ class MetaAutoTuner:
                  init_T_p:     float = 100.0,
                  init_lambda_r: float = 1.0,
                  min_dwell:    int   = 3,
+                 min_dwell_lr: int   = 8,
                  verbose:      bool  = False):
 
         # Current parameter values
@@ -89,6 +98,12 @@ class MetaAutoTuner:
 
         # History
         self.min_dwell      = int(min_dwell)
+        # Extra dwell requirement before FOOL is allowed to scale base_lr.
+        # 8 is the next Fibonacci number past min_dwell=3 (3, 5, 8, ...) --
+        # a noisy/short-lived FOOL state must not move the learning rate;
+        # only a genuinely stuck optimizer (held for a full Fibonacci step
+        # longer) earns an lr escape jump.
+        self.min_dwell_lr   = int(min_dwell_lr)
         self._cooldown      = int(np.ceil(PHI_SQ))   # 3 steps
         self._cooldown_left = 0
         self._state_dwell   = 0          # consecutive steps in current state
@@ -223,11 +238,19 @@ class MetaAutoTuner:
             return {'lr_scale_r': PHI}
 
         elif state == 'PRIDE':
-            # Overconfident: reduce step size
-            return {'lr_scale': PHI_INV}
+            # Overconfident: brake sensitivity only. base_lr is left alone --
+            # PRIDE only needs min_dwell (3) to fire, so letting it also
+            # move lr meant a brief overconfidence blip could yank the
+            # learning rate mid-training. See module docstring.
+            return {'eta_delta': -PHI_INV2}
 
         elif state == 'FOOL':
-            # Low gradient / stagnant: increase step size to escape
+            # Low gradient / stagnant: increase step size to escape -- but
+            # only once FOOL has been held for min_dwell_lr steps, not just
+            # the structural min_dwell. A short FOOL blip (dwell < min_dwell_lr)
+            # is noise, not genuine stagnation, and must not move base_lr.
+            if self._state_dwell < self.min_dwell_lr:
+                return None
             return {'lr_scale': PHI}
 
         elif state == 'INIT' and loss_trend > 0:
@@ -235,8 +258,10 @@ class MetaAutoTuner:
             return {'T_p_scale': PHI}
 
         elif state == 'OVER':
-            # Over-extended: double brake — both lr and sensitivity
-            return {'lr_scale': PHI_INV, 'eta_delta': -PHI_INV2}
+            # Over-extended: brake sensitivity harder than PRIDE (full φ⁻¹
+            # step vs PRIDE's φ⁻² step), but likewise never touches base_lr
+            # -- same rationale as PRIDE above.
+            return {'eta_delta': -PHI_INV}
 
         elif state == 'CURIOUS' and self._state_dwell > self.min_dwell * 2:
             # Prolonged curiosity: gentle sensitivity dampening

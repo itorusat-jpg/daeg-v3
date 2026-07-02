@@ -53,7 +53,8 @@ def test_meta_tuner_enabled_exposes_params():
 def test_meta_tuner_adapts_params_over_training():
     """
     Measured fact: different DAEG states trigger different adjustments
-    (UNCERT tunes T_p/eta, PRIDE/FOOL/OVER tune lr_scale, SURPRISE tunes
+    (UNCERT tunes T_p/eta, PRIDE/OVER tune eta only, FOOL tunes lr_scale
+    -- but only once held for min_dwell_lr steps --, SURPRISE tunes
     lambda_r — see MetaAutoTuner._compute_adjustment). There is no
     guarantee any specific run hits a state that touches lr specifically
     within a fixed step budget, so the honest, mechanism-level assertion
