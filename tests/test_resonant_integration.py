@@ -107,3 +107,21 @@ def test_no_nan_in_params():
     for p in model.parameters():
         assert not torch.isnan(p).any(), "NaN в параметрах модели"
     assert not any(torch.isnan(torch.tensor(l)) for l in losses), "NaN в потерях"
+
+
+def test_resonant_meta_tuner_disabled_by_default():
+    model = make_model()
+    opt   = ResonantDAEG(model.parameters(), lr=1e-3)
+    assert opt.meta_tuner is None
+
+
+def test_resonant_meta_tuner_enabled_creates_tuner_and_trains():
+    model = make_model(seed=3)
+    opt   = ResonantDAEG(model.parameters(), lr=1e-3, use_meta_tuner=True)
+    assert opt.meta_tuner is not None
+
+    losses = train_loop(opt, model, steps=30, seed=3)
+
+    for p in model.parameters():
+        assert not torch.isnan(p).any(), "NaN в параметрах модели"
+    assert not any(torch.isnan(torch.tensor(l)) for l in losses), "NaN в потерях"

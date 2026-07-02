@@ -23,7 +23,7 @@ from daeg.memory      import DAEGMemory
 from daeg.configs     import CONFIG_DEFAULT, CONFIG_MASTER
 from daeg._constants  import PHI, PHI_INV, PHI_SQ
 
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 __author__  = "Pavlov Kirill Leonidovich"
 __email__   = "itorusat@gmail.com"
 

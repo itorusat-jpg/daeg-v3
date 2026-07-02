@@ -12,6 +12,7 @@ Verified against: numpy_engine_v3_final.py benchmarks (Stages 1-5)
 """
 
 import numpy as np
+from daeg.meta_tuner import MetaAutoTuner
 
 PHI     = (1 + np.sqrt(5)) / 2
 PHI_INV = 1.0 / PHI
@@ -281,77 +282,9 @@ class ConsolidationStatePort:
 
 
 # ── Meta-Auto-Tuner ───────────────────────────────────────────────────────────
-
-PHI_INV2 = PHI_INV ** 2   # ≈ 0.382
-
-LR_BOUNDS     = (1e-5, 1e-2)
-ETA_BOUNDS    = (1e-2, 2.0)
-TP_BOUNDS     = (1.0,  1000.0)
-LAMBDA_BOUNDS = (0.1,  PHI_SQ)
-
-
-def _clamp(v: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, v))
-
-
-class MetaTunerPort:
-    """Phi-harmonic hyper-parameter tuner — mirrors daeg/meta_tuner.py."""
-
-    def __init__(self, init_lr: float = 1e-3, init_eta: float = 0.5,
-                 init_T_p: float = 100.0, init_lambda_r: float = 1.0,
-                 min_dwell: int = 3):
-        self.base_lr    = float(init_lr)
-        self.eta        = float(init_eta)
-        self.T_p        = float(init_T_p)
-        self.lambda_r   = float(init_lambda_r)
-        self.min_dwell  = int(min_dwell)
-        self._cooldown  = int(np.ceil(PHI_SQ))   # 3 steps
-        self._cd_left   = 0
-        self._dwell     = 0
-        self._last      = None
-        self._loss_ema  = None
-        self.history: list[dict] = []
-
-    def step(self, state: str, grad_norm: float, loss: float) -> dict | None:
-        if self._loss_ema is None:
-            self._loss_ema = loss
-        self._loss_ema = PHI_INV2 * loss + (1.0 - PHI_INV2) * self._loss_ema
-        if state == self._last:
-            self._dwell += 1
-        else:
-            self._dwell = 1
-            self._last  = state
-        if self._cd_left > 0:
-            self._cd_left -= 1
-            return None
-        if self._dwell < self.min_dwell:
-            return None
-        adj = self._adj(state, loss)
-        if adj is None:
-            return None
-        self.base_lr  = _clamp(self.base_lr  * adj.get('lr_scale',   1.0), *LR_BOUNDS)
-        self.eta      = _clamp(self.eta       + adj.get('eta_delta',  0.0), *ETA_BOUNDS)
-        self.T_p      = _clamp(self.T_p      * adj.get('T_p_scale',  1.0), *TP_BOUNDS)
-        self.lambda_r = _clamp(self.lambda_r * adj.get('lr_scale_r', 1.0), *LAMBDA_BOUNDS)
-        self._cd_left = self._cooldown
-        self._dwell   = 0
-        res = {'base_lr': self.base_lr, 'eta': self.eta,
-               'T_p': self.T_p, 'lambda_r': self.lambda_r, 'trigger': state}
-        self.history.append(res)
-        return res
-
-    def _adj(self, state: str, loss: float) -> dict | None:
-        trend = (loss - self._loss_ema) if self._loss_ema else 0.0
-        if state == 'UNCERT':   return {'T_p_scale': PHI_INV, 'eta_delta': PHI_INV2}
-        if state == 'SURPRISE': return {'lr_scale_r': PHI}
-        if state == 'PRIDE':    return {'lr_scale': PHI_INV}
-        if state == 'FOOL':     return {'lr_scale': PHI}
-        if state == 'INIT' and trend > 0: return {'T_p_scale': PHI}
-        if state == 'OVER':     return {'lr_scale': PHI_INV, 'eta_delta': -PHI_INV2}
-        if state == 'CURIOUS' and self._dwell > self.min_dwell * 2:
-            return {'eta_delta': -PHI_INV2}
-        return None
-
+# DAEGPort uses the canonical daeg.meta_tuner.MetaAutoTuner directly (same
+# class as core.py / _fast_engine.py) rather than a local numpy-only mirror,
+# so there is exactly one tuner implementation for the whole package.
 
 # ── Confidence metric ─────────────────────────────────────────────────────────
 
@@ -442,7 +375,7 @@ class DAEGPort:
 
         self.fisher        = FisherMemoryPort(lambda_r_base=self.lam_r, tau_m=tau_m)
         self.consolidation = ConsolidationStatePort(tau_m=tau_m)
-        self.meta_tuner    = MetaTunerPort(
+        self.meta_tuner    = MetaAutoTuner(
             init_lr=self.base_lr, init_eta=self.eta, init_T_p=self.T_p,
             init_lambda_r=self.lam_r, min_dwell=3,
         )

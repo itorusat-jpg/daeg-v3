@@ -75,6 +75,9 @@ class ResonantDAEG(AdamWithDAEGModulation):
         Если False — идентичен обычному DAEG HYBRID (default True).
     debug : bool
         Логировать состояние каждый шаг (default False).
+    use_meta_tuner : bool
+        Включить MetaAutoTuner (опционально, default False, как в
+        AdamWithDAEGModulation).
     """
 
     def __init__(
@@ -88,6 +91,7 @@ class ResonantDAEG(AdamWithDAEGModulation):
         alpha_ref: float = 0.05,
         resonance_enabled: bool = True,
         debug: bool = False,
+        use_meta_tuner: bool = False,
     ):
         super().__init__(
             params,
@@ -96,6 +100,7 @@ class ResonantDAEG(AdamWithDAEGModulation):
             eps=eps,
             weight_decay=weight_decay,
             debug=debug,
+            use_meta_tuner=use_meta_tuner,
         )
         self._sigma            = sigma
         self._alpha_ref        = alpha_ref
