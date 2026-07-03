@@ -1,13 +1,13 @@
 """
 tests/test_resonant.py — тесты ResonantDAEG и ResonantDAEGPure
 """
-import sys, os
+import sys
+import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import copy
 import torch
 import torch.nn as nn
-import pytest
 
 from daeg.resonant      import ResonantDAEG
 from daeg.resonant_pure import ResonantDAEGPure

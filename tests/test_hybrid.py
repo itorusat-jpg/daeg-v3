@@ -1,6 +1,8 @@
-import sys, os
+import sys
+import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-import torch, torch.nn as nn
+import torch
+import torch.nn as nn
 from daeg.hybrid import AdamWithDAEGModulation
 
 def test_import():

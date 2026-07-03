@@ -30,18 +30,13 @@ ResonantDAEG: синтез DAEG HYBRID и ResонантSGD.
 from __future__ import annotations
 
 import logging
-import math
 
 import numpy as np
 import torch
-from torch.optim import Optimizer
 
-from daeg._constants import PHI, PHI_INV
-from daeg.continuum import Continuum
-from daeg.oscillators import PhiOscillator
-from daeg.states import DAEGState
+from daeg._constants import PHI
 from daeg.memory import DAEGMemory
-from daeg.hybrid import STATE_DAMPING, AdamWithDAEGModulation
+from daeg.hybrid import AdamWithDAEGModulation
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +102,6 @@ class ResonantDAEG(AdamWithDAEGModulation):
         self._resonance_enabled = resonance_enabled
 
         # Собственный объект памяти для резонансного ядра
-        from daeg._constants import PHI
         _mem_cfg = {
             'meta_regulator': {'phi': PHI, 'delta_max': 1.0, 'eta': 0.5},
             'memory_system':  {'m_0': 0.1, 'tau_m': 100, 'xi': 0.3, 't_0': 1.0},

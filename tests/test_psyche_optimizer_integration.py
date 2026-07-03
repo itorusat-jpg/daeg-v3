@@ -9,7 +9,8 @@ This closes a real gap: PsycheCallback was implemented and exported
 from daeg/__init__.py, but nothing tested it working together with
 a real optimizer on a real training loop.
 """
-import sys, os
+import sys
+import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import torch

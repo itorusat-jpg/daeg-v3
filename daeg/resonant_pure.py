@@ -42,7 +42,6 @@ ResonantDAEGPure: синтез DAEG PURE (SGD + gradient modulation) и резо
 
 from __future__ import annotations
 
-import math
 import torch
 from daeg.core import DAEGOptimizer
 from daeg.memory import DAEGMemory

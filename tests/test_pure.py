@@ -1,11 +1,14 @@
-import sys, os
+import sys
+import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-import copy, torch, torch.nn as nn
+import copy
+import torch
+import torch.nn as nn
 from daeg.core import DAEGOptimizer
 from daeg.configs import CONFIG_DEFAULT
 
 def test_import():
-    from daeg import DAEGOptimizer, CONFIG_DEFAULT
+    from daeg import DAEGOptimizer
     assert DAEGOptimizer is not None
 
 def test_modulate_gradient():

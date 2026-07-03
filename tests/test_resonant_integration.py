@@ -1,12 +1,12 @@
 """
 tests/test_integration.py — интеграционный тест: ResonantDAEG vs Adam на 20 шагах
 """
-import sys, os
+import sys
+import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import torch
 import torch.nn as nn
-import pytest
 
 from daeg.resonant import ResonantDAEG
 

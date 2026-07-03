@@ -16,7 +16,6 @@ Performance target:
   _fast_engine.py (one FastDAEGEngine.step() call):     ~0.1ms per 10K-param model
 """
 import numpy as np
-from daeg._constants import PHI, PHI_INV, PHI_SQ, PHI_INV2
 from daeg.states import DAEGState
 from daeg.memory import DAEGMemory
 from daeg.oscillators import PhiOscillator
