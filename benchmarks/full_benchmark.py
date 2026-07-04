@@ -171,6 +171,12 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int):
         from daeg import AdamWithDAEGModulation
         return AdamWithDAEGModulation(params, lr=1e-3,
                                       use_meta_tuner=False), None
+    if name == "daeg_hybrid_tuner":
+        # meta-tuner ON: its designed scenario is noisy data — benchmark it
+        # there (--label-noise), not as a default
+        from daeg import AdamWithDAEGModulation
+        return AdamWithDAEGModulation(params, lr=1e-3,
+                                      use_meta_tuner=True), None
     if name == "daeg_pure":
         from daeg import DAEGOptimizer, CONFIG_DEFAULT
         cfg = copy.deepcopy(CONFIG_DEFAULT)
@@ -185,12 +191,46 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int):
 # ── Training ──────────────────────────────────────────────────────────────────
 
 
+def corrupt_labels(train, fraction: float, n_classes: int, seed: int):
+    """Flip `fraction` of train labels to a random OTHER class.
+    Deterministic per seed. Supports torchvision datasets (.targets list)
+    and TensorDataset (tensors[-1] = labels)."""
+    if fraction <= 0:
+        return train
+    rng = np.random.default_rng(10_000 + seed)
+    if hasattr(train, "targets"):
+        y = np.asarray(train.targets)
+        idx = rng.choice(len(y), size=int(fraction * len(y)), replace=False)
+        shift = rng.integers(1, n_classes, size=len(idx))
+        y[idx] = (y[idx] + shift) % n_classes
+        train.targets = y.tolist()
+        return train
+    if isinstance(train, TensorDataset):
+        xs, y = train.tensors[0], train.tensors[-1].clone()
+        idx = rng.choice(len(y), size=int(fraction * len(y)), replace=False)
+        shift = torch.from_numpy(
+            rng.integers(1, n_classes, size=len(idx))).to(y.dtype)
+        y[idx] = (y[idx] + shift) % n_classes
+        return TensorDataset(xs, y)
+    raise TypeError(f"cannot corrupt labels of {type(train)!r}")
+
+
+def _n_classes(dataset: str, smoke: bool) -> int:
+    if smoke:
+        return 10
+    return {"cifar10": 10, "cifar100": 100, "covtype": 7}[dataset]
+
+
 def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
-            results_dir, device, smoke):
+            results_dir, device, smoke, label_noise=0.0, dataset_tag=None):
     torch.manual_seed(seed)
     np.random.seed(seed)
 
     train, test, model_fn = load_dataset(dataset, data_dir, smoke)
+    if label_noise > 0:
+        train = corrupt_labels(train, label_noise,
+                               _n_classes(dataset, smoke), seed)
+    dataset_tag = dataset_tag or dataset
     model = model_fn().to(device)
     train_dl = DataLoader(train, batch_size=batch, shuffle=True,
                           num_workers=2, drop_last=True)
@@ -235,10 +275,10 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
         _append(epochs_csv,
                 ["dataset", "optimizer", "seed", "epoch", "train_loss",
                  "test_acc", "sec"],
-                [dataset, optimizer_name, seed, epoch,
+                [dataset_tag, optimizer_name, seed, epoch,
                  f"{np.mean(losses):.5f}", f"{acc:.5f}",
                  f"{time.time() - t0:.1f}"])
-        print(f"  {dataset}/{optimizer_name}/s{seed} "
+        print(f"  {dataset_tag}/{optimizer_name}/s{seed} "
               f"epoch {epoch}/{epochs}: loss={np.mean(losses):.4f} "
               f"acc={acc:.4f}", flush=True)
 
@@ -283,6 +323,10 @@ def main():
     ap.add_argument("--batch", type=int, default=128)
     ap.add_argument("--data-dir", default="./data")
     ap.add_argument("--results-dir", default="./results")
+    ap.add_argument("--label-noise", type=float, default=0.0,
+                    help="fraction of train labels to corrupt (e.g. 0.2); "
+                         "rows are tagged <dataset>_ln<pct> so clean and "
+                         "noisy results coexist in the same CSVs")
     ap.add_argument("--smoke", action="store_true",
                     help="synthetic data, 2 epochs, CPU-friendly plumbing test")
     args = ap.parse_args()
@@ -298,21 +342,24 @@ def main():
           flush=True)
 
     for dataset in args.datasets:
+        tag = (f"{dataset}_ln{int(args.label_noise * 100)}"
+               if args.label_noise > 0 else dataset)
         for opt_name in args.optimizers:
             for seed in args.seeds:
-                if _already_done(args.results_dir, dataset, opt_name, seed):
-                    print(f"skip (done): {dataset}/{opt_name}/s{seed}",
+                if _already_done(args.results_dir, tag, opt_name, seed):
+                    print(f"skip (done): {tag}/{opt_name}/s{seed}",
                           flush=True)
                     continue
-                print(f"run: {dataset}/{opt_name}/s{seed}", flush=True)
+                print(f"run: {tag}/{opt_name}/s{seed}", flush=True)
                 t0 = time.time()
                 res = run_one(dataset, opt_name, seed, args.epochs,
                               args.batch, args.data_dir, args.results_dir,
-                              device, args.smoke)
+                              device, args.smoke,
+                              label_noise=args.label_noise, dataset_tag=tag)
                 _append(os.path.join(args.results_dir, "finals.csv"),
                         ["dataset", "optimizer", "seed", "final_acc",
                          "best_acc", "total_sec"],
-                        [dataset, opt_name, seed,
+                        [tag, opt_name, seed,
                          f"{res['final_acc']:.5f}", f"{res['best_acc']:.5f}",
                          f"{time.time() - t0:.0f}"])
     print("ALL DONE", flush=True)

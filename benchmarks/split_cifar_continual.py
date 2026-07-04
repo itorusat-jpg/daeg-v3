@@ -45,6 +45,18 @@ from torch.utils.data import DataLoader, TensorDataset, Subset
 
 
 from continual_ablation import AblatedDAEG  # noqa: E402  (shared subclass)
+from daeg.fisher import FisherMemory  # noqa: E402
+from daeg.resonant import ResonantDAEG  # noqa: E402
+
+# ablation combos reusable via --variants (real-data ablation)
+ABLATION = {
+    "no_state":      ("state",),
+    "no_rubber":     ("rubber",),
+    "no_continuum":  ("continuum",),
+    "only_state":    ("rubber", "continuum"),
+    "only_rubber":   ("state", "continuum"),
+    "continuum_only": ("state", "rubber"),
+}
 
 TASKS = [(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)]
 
@@ -70,12 +82,37 @@ class TinyCNN(nn.Module):
 def make_variant(name: str, model: nn.Module):
     if name == "adam":
         return torch.optim.Adam(model.parameters(), lr=1e-3)
-    if name == "daeg_full":
+    if name in ("daeg_full", "daeg_fisher"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
-    if name == "continuum_only":
+    if name == "resonant":
+        return ResonantDAEG(model.parameters(), lr=1e-3)
+    if name in ABLATION:
         return AblatedDAEG(model.parameters(), lr=1e-3,
-                           disable=("state", "rubber"))
+                           disable=ABLATION[name])
     raise ValueError(f"unknown variant {name!r}")
+
+
+def _param_grads_numpy(model):
+    return {f"p{i}": p.grad.detach().cpu().numpy()
+            for i, p in enumerate(model.parameters()) if p.grad is not None}
+
+
+def _fisher_task_end(fisher, model, dl, criterion, device, max_batches=20):
+    """End-of-task Fisher pass: accumulate squared grads over the task,
+    normalise, snapshot weights. Uses daeg.fisher exactly as designed."""
+    fisher.reset_accumulation()
+    model.train()
+    for b, (x, y) in enumerate(dl):
+        if b >= max_batches:
+            break
+        x, y = x.to(device), y.to(device)
+        model.zero_grad()
+        criterion(model(x), y).backward()
+        fisher.accumulate(_param_grads_numpy(model))
+    model.zero_grad()
+    fisher.finalise()
+    fisher.snapshot_weights({f"p{i}": p.detach().cpu().numpy()
+                             for i, p in enumerate(model.parameters())})
 
 
 def load_split_cifar(data_dir: str, smoke: bool):
@@ -132,6 +169,8 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke):
     criterion = nn.CrossEntropyLoss()
     test_loaders = [DataLoader(s, batch_size=512) for s in test_subsets]
 
+    fisher = FisherMemory() if variant == "daeg_fisher" else None
+
     acc_after = []
     for t_idx, train_set in enumerate(train_subsets):
         dl = DataLoader(train_set, batch_size=batch, shuffle=True,
@@ -143,7 +182,20 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke):
                 opt.zero_grad()
                 loss = criterion(model(x), y)
                 loss.backward()
-                opt.step()
+                if fisher is not None and fisher.has_snapshot:
+                    # elastic pull toward previous-task weights, gradient-space
+                    for i, p in enumerate(model.parameters()):
+                        if p.grad is None:
+                            continue
+                        pen = fisher.get_penalty(
+                            f"p{i}", p.detach().cpu().numpy())
+                        p.grad.add_(torch.from_numpy(pen).to(p.grad))
+                if isinstance(opt, ResonantDAEG):
+                    opt.step(x_current=x)
+                else:
+                    opt.step()
+        if fisher is not None:
+            _fisher_task_end(fisher, model, dl, criterion, device)
         acc = _accuracy(model, test_loaders[t_idx], device)
         acc_after.append(acc)
         print(f"  {variant}/s{seed} task {t_idx + 1}/{len(TASKS)} "
