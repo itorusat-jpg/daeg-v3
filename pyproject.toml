@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "daeg"
-version = "2.1.1"
+version = "2.2.0.dev0"
 description = "DAEG — φ-harmonic optimizer ecosystem for deep learning. Drop-in Adam replacement."
 readme = "README.md"
 requires-python = ">=3.11"

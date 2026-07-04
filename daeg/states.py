@@ -23,7 +23,6 @@ class DAEGState:
 
     def __init__(self, theta_pride=0.8, theta_fool=0.3, epsilon_loss=0.01):
         self.theta_pride = theta_pride
-        self.theta_fool = theta_fool if False else theta_fool # Fix
         self.theta_fool = theta_fool
         self.epsilon_loss = epsilon_loss
         self.current_state = "BALANCE"
