@@ -74,10 +74,10 @@ def load_model_and_data(smoke: bool, train_size: int, seed: int):
 
     def encode(split, idx):
         rows = split.select(idx.tolist())
-        enc = tokenizer(rows["text"], truncation=True, max_length=128,
+        enc = tokenizer(list(rows["text"]), truncation=True, max_length=128,
                         padding="max_length", return_tensors="pt")
         return TensorDataset(enc["input_ids"], enc["attention_mask"],
-                             torch.tensor(rows["label"]))
+                             torch.tensor(list(rows["label"])))
 
     return model, encode(ds["train"], train_idx), encode(ds["test"], test_idx)
 
