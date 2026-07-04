@@ -1,41 +1,61 @@
-# DAEG — φ-harmonic Optimizer Ecosystem
+# DAEG — Adaptive Gradient Modulation for PyTorch
 
 Copyright (c) 2026 Pavlov Kirill Leonidovich <itorusat@gmail.com>
-All rights reserved. See LICENSE.
+All rights reserved. Proprietary. See LICENSE.
 
-## Install
+One self-contained repository: the optimizer family (`daeg/`), the
+training telemetry suite (`daeg/studio/`), every benchmark that produced
+the numbers below (`benchmarks/`), and 94 tests (`tests/`).
+
+## Install & quickstart
 
 ```bash
 pip install -e .
 ```
 
-## Three optimizers, one codebase
-
-### 1. Drop-in Adam replacement (recommended)
-
 ```python
-from daeg import AdamWithDAEGModulation
+from daeg import AdamWithDAEGModulation   # drop-in Adam replacement
 
 optimizer = AdamWithDAEGModulation(model.parameters(), lr=1e-3)
-
-for x, y in dataloader:
-    optimizer.zero_grad()
-    loss = criterion(model(x), y)
-    loss.backward()
-    optimizer.step()
+# ...standard training loop, nothing else changes
 ```
 
-With optional MetaAutoTuner (phi-harmonic real-time hyperparameter
-adaptation — observes the DAEG cognitive state each step and adjusts
-`base_lr`/`eta`/`T_p`/`lambda_r` accordingly):
+## Measured results (full record: docs/RESULTS.md)
 
-```python
-optimizer = AdamWithDAEGModulation(model.parameters(), lr=1e-3, use_meta_tuner=True)
-# ... same training loop ...
-print(optimizer.meta_tuner_info)  # {'base_lr': ..., 'eta': ..., 'T_p': ..., 'lambda_r': ...}
-```
+Colab T4, 3 seeds, vs Adam / AdamW / Lion:
 
-### 2. Gradient modulator (wraps any base optimizer)
+| final acc | CIFAR-10 | CIFAR-100 | covtype |
+|---|---|---|---|
+| best baseline | 0.9052 (Lion) | 0.6575 (Lion) | **0.9330 (Adam)** |
+| DAEG_HYBRID | 0.9044 | 0.6608 | 0.9314 |
+| DAEG_PURE | **0.9063** | **0.6796** | 0.9282 |
+
+- Advantage **grows with task difficulty** (+3.6pp over Adam on
+  CIFAR-100, every seed above every baseline seed); parity on easy tasks.
+- Sequential-task retention (split-CIFAR): **+53%** knowledge retained
+  vs Adam, consistent across all seeds.
+- Transformer fine-tune (DistilBERT): parity at normal budgets with
+  **5× lower** run-to-run variance.
+- Seed-to-seed variance is the smallest in the field in almost every
+  benchmark — predictability is a core property, not a side effect.
+
+## Modes table — what to enable and why
+
+Every mode below is unit-tested AND benchmark-judged (no unverified
+features policy). Evidence: docs/RESULTS.md.
+
+| Mode | How | When to use | Verdict |
+|---|---|---|---|
+| **HYBRID** (default) | `AdamWithDAEGModulation(params, lr)` | everywhere you use Adam | never worse beyond noise; wins on hard tasks; smallest variance |
+| **PURE** | `DAEGOptimizer(cfg)` + SGD (see below) | hard/complex tasks, quality over speed | champion on CIFAR-10/100; 1.4-2.7× slower; mid-pack on easy tabular |
+| **Resonant** | `ResonantDAEG(params, lr)`, `step(x_current=x)` | when old knowledge must not be damaged | zero forgetting on sequential tasks — at the price of slower uptake of new ones |
+| **Fisher** | `use via daeg.fisher` | — | mechanism verified; no measured retention gain → keep off |
+| **Meta-tuner** | `use_meta_tuner=True` | — | no benefit on any tested scenario incl. noisy labels → keep off |
+| **Psyche** | `PsycheHypernetwork` + callback | cognitive telemetry of training | metrics layer; no accuracy claims |
+| **Studio** | `from daeg.studio import TelemetryRecorder, write_dashboard` | monitoring any torch training | per-step states/lr/loss, alerts, offline HTML dashboard |
+| **Fast engine** | `daeg._fast_engine` | — | verified equivalent to reference & faster; becomes PURE's default in v2.3 |
+
+### PURE usage
 
 ```python
 from daeg import DAEGOptimizer, CONFIG_DEFAULT
@@ -44,7 +64,8 @@ import copy, torch
 cfg = copy.deepcopy(CONFIG_DEFAULT)
 cfg['training']['total_steps'] = total_steps
 daeg = DAEGOptimizer(cfg)
-sgd  = torch.optim.SGD(model.parameters(), lr=1e-2)
+sgd  = torch.optim.SGD(model.parameters(), lr=cfg['model_params']['base_lr'],
+                       momentum=cfg['model_params']['mu'])
 
 for step, (x, y) in enumerate(dataloader):
     sgd.zero_grad()
@@ -54,87 +75,43 @@ for step, (x, y) in enumerate(dataloader):
     probs = torch.softmax(logits, dim=1).mean(0).detach()
     for p in model.parameters():
         if p.grad is not None:
-            p.grad = daeg.modulate_gradient(p.grad, probs, float(loss), step / total_steps, id(p))
+            p.grad = daeg.modulate_gradient(p.grad, probs, float(loss),
+                                            step / total_steps, id(p))
     sgd.step()
 ```
 
-### 3. Context-aware (resonant kernel over inputs)
+### Studio (telemetry) usage
 
 ```python
-from daeg import ResonantDAEG
+from daeg.studio import TelemetryRecorder, write_dashboard
 
-optimizer = ResonantDAEG(model.parameters(), lr=1e-3, sigma=1.0)
-
-for x, y in dataloader:
-    optimizer.zero_grad()
-    loss = criterion(model(x), y)
-    loss.backward()
-    optimizer.step(x_current=x)
-    print(optimizer.kernel_value)  # k(x_t, x_ref) ∈ [0,1]
+rec = TelemetryRecorder(optimizer, tier="pro")
+# in the loop, after optimizer.step():
+rec.record(loss.item())
+# after training:
+write_dashboard(rec.rows, "run.html", tier="pro")  # standalone offline HTML
 ```
 
-### 4. Psyche layer (cognitive state model)
+## Benchmarks (reproduce every number)
 
-```python
-from daeg import PsycheHypernetwork, PsycheConfig, PsycheCallback
-
-psyche   = PsycheHypernetwork(PsycheConfig(dim=10))
-callback = PsycheCallback(psyche, optimizer)
-
-for x, y in dataloader:
-    optimizer.zero_grad()
-    loss = criterion(model(x), y)
-    loss.backward()
-    optimizer.step()
-    callback.on_step_end(x, float(loss))
+```bash
+python benchmarks/full_benchmark.py --smoke              # plumbing check, CPU
+python benchmarks/full_benchmark.py                      # CIFAR-10/100 + covtype
+python benchmarks/full_benchmark.py --label-noise 0.2    # corrupted-labels regime
+python benchmarks/split_cifar_continual.py               # sequential-task retention
+python benchmarks/finetune_transformer.py                # DistilBERT fine-tune
 ```
 
-## Benchmark: CIFAR-10, ResNet-18, 50 epochs, 3 seeds (Kaggle T4×2)
-
-| Optimizer   | seed=42 | seed=123 | seed=456 | Mean   | Std    |
-|-------------|---------|----------|----------|--------|--------|
-| Adam        | 0.9144  | 0.9155   | 0.9171   | 0.9157 | 0.0011 |
-| AdamW       | 0.9144  | 0.9158   | 0.9158   | 0.9153 | 0.0007 |
-| DAEG HYBRID | 0.9155  | 0.9199   | 0.9147   | 0.9167 | 0.0023 |
-| DAEG PURE*  | 0.7152  | 0.7106   | 0.7049   | 0.7102 | 0.0042 |
-
-\* DAEG PURE wraps plain SGD (no momentum) — the gap vs. Adam/HYBRID
-reflects the missing momentum term, not a defect in DAEG PURE's
-gradient modulation. Best compared against SGD or SGD+momentum
-baselines, not Adam directly.
-
-CIFAR-100 / Tabular runs: in progress.
-
-## Architecture
-
-```
-Level 1 — Mechanics:  DAEGOptimizer, AdamWithDAEGModulation
-Level 2 — Context:    ResonantDAEG, ResonantDAEGPure
-Level 3 — Cognition:  PsycheHypernetwork, PsycheCallback
-```
-
-See `docs/ecosystem.md` for the full correspondence table and math.
-
-## Known fixes in this build
-
-- **Memory overflow fix**: `daeg/memory.py` `update_growth()` previously
-  produced `RuntimeWarning: overflow encountered in scalar power` on long
-  training runs (observed at ~epoch 20-30 on a 19500-step CIFAR-10 run).
-  Fixed by capping the growth exponent and guarding `calculate_balance()`
-  against non-finite inputs. Verified with a 20000-step regression test
-  (`tests/test_memory_overflow_fix.py`).
+All benchmarks stream incremental CSVs and resume via skip-logic —
+point `--results-dir` at persistent storage.
 
 ## Tests
 
 ```bash
-pip install pytest torch numpy
-python -m pytest tests/ -v
+python -m pytest -q            # 94 tests
 ```
 
-45 tests, all passing. Real assertions only — no synthetic/decorative checks.
-Includes end-to-end integration tests (ResonantDAEG + PsycheCallback
-working together) and MetaAutoTuner regulation tests (verified against
-the real optimizer, not stand-in objects).
+CI runs the full suite on every push.
 
 ## Contact
 
