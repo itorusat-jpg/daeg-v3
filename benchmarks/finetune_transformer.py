@@ -107,7 +107,7 @@ def evaluate(model, loader, device) -> float:
 
 
 def run_one(optimizer_name, seed, epochs, batch, train_size, results_dir,
-            device, smoke):
+            device, smoke, dataset_tag):
     torch.manual_seed(seed)
     np.random.seed(seed)
     model, train, test = load_model_and_data(smoke, train_size, seed)
@@ -117,7 +117,6 @@ def run_one(optimizer_name, seed, epochs, batch, train_size, results_dir,
     test_dl = DataLoader(test, batch_size=64)
 
     epochs_csv = os.path.join(results_dir, "epochs.csv")
-    dataset_tag = "smoke_ft" if smoke else "agnews_ft"
     acc = 0.0
     for epoch in range(1, epochs + 1):
         model.train()
@@ -183,7 +182,9 @@ def main():
 
     os.makedirs(args.results_dir, exist_ok=True)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    dataset_tag = "smoke_ft" if args.smoke else "agnews_ft"
+    dataset_tag = ("smoke_ft" if args.smoke
+                   else "agnews_ft" if args.epochs == 3
+                   else f"agnews_ft_e{args.epochs}")
     print(f"device={device}  results={os.path.abspath(args.results_dir)}",
           flush=True)
 
@@ -197,7 +198,7 @@ def main():
             t0 = time.time()
             acc = run_one(opt_name, seed, args.epochs, args.batch,
                           args.train_size, args.results_dir, device,
-                          args.smoke)
+                          args.smoke, dataset_tag)
             _append(os.path.join(args.results_dir, "finals.csv"),
                     ["dataset", "optimizer", "seed", "final_acc", "best_acc",
                      "total_sec"],
