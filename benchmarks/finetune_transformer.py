@@ -67,7 +67,7 @@ def load_model_and_data(smoke: bool, train_size: int, seed: int):
         "distilbert-base-uncased", num_labels=N_CLASSES)
     tokenizer = AutoTokenizer.from_pretrained("distilbert-base-uncased")
 
-    ds = load_dataset("ag_news")
+    ds = load_dataset("fancyzhx/ag_news")
     rng = np.random.default_rng(seed)
     train_idx = rng.choice(len(ds["train"]), size=train_size, replace=False)
     test_idx = rng.choice(len(ds["test"]), size=2000, replace=False)
