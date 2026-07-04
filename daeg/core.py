@@ -332,7 +332,7 @@ class DAEGOptimizer:
         if not (self.consolidation.is_active and self.fisher.has_snapshot):
             return None
         w_np  = weight_tensor.detach().cpu().numpy()
-        pen   = self.fisher.get_penalty(str(id(weight_tensor)), w_np)
+        pen   = self.fisher.get_penalty(param_key, w_np)
         return torch.tensor(
             pen, dtype=weight_tensor.dtype, device=weight_tensor.device
         ).reshape(weight_tensor.shape)

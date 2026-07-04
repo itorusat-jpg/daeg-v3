@@ -136,3 +136,31 @@ def test_two_task_toy_retention_with_fisher_pull():
     assert drift_fisher < drift_plain, (
         f"Fisher pull did not reduce forgetting: "
         f"{drift_fisher:.3f} vs {drift_plain:.3f}")
+
+
+def test_core_consolidation_penalty_respects_param_key():
+    """Regression: get_consolidation_penalty used to ignore its param_key
+    argument and key by id(weight_tensor) — since callers pass p.data
+    (a different object than the id used during accumulation), the Fisher
+    lookup silently missed and the penalty was always zero."""
+    import copy
+    import torch
+    from daeg.core import DAEGOptimizer
+    from daeg.configs import CONFIG_DEFAULT
+
+    cfg = copy.deepcopy(CONFIG_DEFAULT)
+    cfg['training']['total_steps'] = 10
+    daeg = DAEGOptimizer(cfg)
+
+    key = "w0"
+    daeg.accumulate_fisher({key: np.array([1.0, 1.0])})
+    daeg.finalise_task({key: np.array([0.0, 0.0])})
+    # force consolidation active so the penalty path is exercised
+    daeg.consolidation._active = True
+    daeg.consolidation._steps_remaining = 5
+
+    w = torch.tensor([2.0, -2.0])
+    pen = daeg.get_consolidation_penalty(key, w)
+    assert pen is not None
+    assert torch.all(pen.abs() > 0), (
+        "penalty is zero — param_key lookup broken again")
