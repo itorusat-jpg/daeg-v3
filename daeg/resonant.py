@@ -162,29 +162,14 @@ class ResonantDAEG(AdamWithDAEGModulation):
 
         self.kernel_value = k
 
-        # ── 3. Применяем g_daeg * k к параметрам ─────────────────────────────
-        # Сохраняем градиенты, вызываем родительский step (Adam + DAEG),
-        # затем корректируем веса резонансным коэффициентом.
-
-        # Запоминаем веса до шага
-        params_before = {}
-        for group in self.param_groups:
-            for p in group['params']:
-                if p.grad is not None:
-                    params_before[p] = p.data.clone()
-
-        # Родительский шаг (Adam + DAEG модуляция)
+        # ── 3. Родительский шаг (Adam + DAEG модуляция) ──────────────────────
+        # v2.3: k больше НЕ гасит сам шаг. Философия (2026-07-05): старый
+        # опыт "не давит, а дополняет" -- k остаётся сенсором напряжения
+        # (телеметрия kernel_value/g_resonant), но не тормозит обучение
+        # новому. Раньше: params_before + k*delta -- заморозка на новизне,
+        # модель дрожаче обучающемуся из знакомого пространства; это была
+        # "модель давления" (уместная для Fisher, не для резонанса).
         super_loss = super().step(closure=None)
-
-        # Применяем резонансный коэффициент
-        if k < 1.0:
-            for group in self.param_groups:
-                for p in group['params']:
-                    if p in params_before:
-                        # delta = новые_веса - старые_веса
-                        # финальные_веса = старые_веса + k * delta
-                        delta = p.data - params_before[p]
-                        p.data = params_before[p] + k * delta
 
         # Обновляем телеметрию
         g_daeg = getattr(self, 'g_daeg', 1.0)

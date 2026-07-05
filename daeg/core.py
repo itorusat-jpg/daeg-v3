@@ -260,6 +260,15 @@ class DAEGOptimizer:
         self.gamma_step = gamma_step
         eta_eff         = self.eta * gamma_step
 
+        # ── PRIDE v2.3: curiosity over confident action ──────────────────────
+        # Philosophy (2026-07-05): on encountering new understanding, PRIDE
+        # should turn into interest/curiosity -- observe more carefully --
+        # rather than confident action. Was: amplify the gradient by
+        # confidence (act more). Now: raise observation sensitivity (eta),
+        # dampen the actual step (see R5 below) -- watch closer, act softer.
+        if self.state_manager.current_state == "PRIDE":
+            eta_eff *= self.phi
+
         # ── 4b. Consolidation detection ──────────────────────────────────────
         state_changed = (self.state_manager.current_state != self._prev_state_consol)
         self._prev_state_consol = self.state_manager.current_state
@@ -296,9 +305,12 @@ class DAEGOptimizer:
         # ── 10. Clip to [−φ, φ] (R2) ─────────────────────────────────────────
         g_total = float(np.clip(g_total, -self.phi, self.phi))
 
-        # ── 11. PRIDE confidence-scaled L2 (R5) ──────────────────────────────
+        # ── 11. PRIDE: dampen the step, not amplify it (R5, v2.3) ────────────
+        # Curiosity over confidence: watch closer (eta boosted above),
+        # act softer (step damped here) -- mirrors the FOOL/UNCERT caution
+        # pattern instead of PRIDE's old "act on confidence" rule.
         if self.state_manager.current_state == "PRIDE":
-            gradient = gradient * (1.0 + self.phi_inv * conf)
+            gradient = gradient * self.phi_inv
 
         # ── 12. Consolidation penalty (Fisher elastic pull toward θ_A) ────────
         #    Applied via get_consolidation_penalty() in the training loop.
