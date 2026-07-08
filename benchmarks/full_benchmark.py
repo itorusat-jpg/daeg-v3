@@ -78,6 +78,26 @@ class TabularMLP(nn.Module):
 # ── Datasets ──────────────────────────────────────────────────────────────────
 
 
+class _HFCifar(torch.utils.data.Dataset):
+    """CIFAR-10/100 via the official uoft-cs mirrors on HuggingFace.
+    Images arrive as PIL, so the exact same torchvision transform
+    pipelines apply unchanged; labels use CIFAR-100's fine labels to
+    match torchvision's CIFAR100 class."""
+
+    def __init__(self, name: str, split: str, transform):
+        from datasets import load_dataset as hf_load  # pip install datasets
+        self.ds = hf_load(f"uoft-cs/{name}", split=split)
+        self.label_key = "label" if name == "cifar10" else "fine_label"
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.ds)
+
+    def __getitem__(self, i):
+        ex = self.ds[i]
+        return self.transform(ex["img"]), ex[self.label_key]
+
+
 def load_dataset(name: str, data_dir: str, smoke: bool):
     if smoke:
         g = torch.Generator().manual_seed(0)
@@ -98,8 +118,17 @@ def load_dataset(name: str, data_dir: str, smoke: bool):
         cls = (torchvision.datasets.CIFAR10 if name == "cifar10"
                else torchvision.datasets.CIFAR100)
         n = 10 if name == "cifar10" else 100
-        train = cls(data_dir, train=True, download=True, transform=train_tf)
-        test = cls(data_dir, train=False, download=True, transform=test_tf)
+        try:
+            train = cls(data_dir, train=True, download=True, transform=train_tf)
+            test = cls(data_dir, train=False, download=True, transform=test_tf)
+        except RuntimeError:
+            # cs.toronto.edu is periodically unreachable/overloaded and the
+            # classic S3/GCS mirrors are gone; uoft-cs/* on HuggingFace is
+            # the same official data (same images, same splits) on a fast CDN
+            print(f"torchvision download failed for {name}, "
+                  f"falling back to HuggingFace uoft-cs/{name}")
+            train = _HFCifar(name, "train", train_tf)
+            test = _HFCifar(name, "test", test_tf)
         return train, test, lambda: SmallCNN(n)
 
     if name == "covtype":
