@@ -58,7 +58,16 @@ ABLATION = {
     "continuum_only": ("state", "rubber"),
 }
 
-TASKS = [(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)]
+# class groups per task; cifar10 = 5 tasks x 2 classes (the original
+# protocol), cifar100 = 10 tasks x 10 classes (the standard harder
+# split-CIFAR-100 protocol from the continual-learning literature)
+def make_tasks(dataset: str):
+    if dataset == "cifar100":
+        return [tuple(range(i * 10, (i + 1) * 10)) for i in range(10)]
+    return [(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)]
+
+
+TASKS = make_tasks("cifar10")  # rebound in main() from --dataset
 
 
 class TinyCNN(nn.Module):
@@ -115,13 +124,33 @@ def _fisher_task_end(fisher, model, dl, criterion, device, max_batches=20):
                              for i, p in enumerate(model.parameters())})
 
 
-def load_split_cifar(data_dir: str, smoke: bool):
+class _HFCifarSplit(torch.utils.data.Dataset):
+    """CIFAR via the official uoft-cs HuggingFace mirrors -- fallback for
+    when cs.toronto.edu is unreachable (same images, same splits)."""
+
+    def __init__(self, name: str, split: str, transform):
+        from datasets import load_dataset as hf_load
+        self.ds = hf_load(f"uoft-cs/{name}", split=split)
+        self.label_key = "label" if name == "cifar10" else "fine_label"
+        self.transform = transform
+        self.targets = list(self.ds[self.label_key])
+
+    def __len__(self):
+        return len(self.ds)
+
+    def __getitem__(self, i):
+        ex = self.ds[i]
+        return self.transform(ex["img"]), ex[self.label_key]
+
+
+def load_split_cifar(data_dir: str, smoke: bool, dataset: str = "cifar10"):
     """Returns (train_subsets, test_subsets) — one per task."""
+    n_classes = 100 if dataset == "cifar100" else 10
     if smoke:
         g = torch.Generator().manual_seed(0)
         def synth(n):
             x = torch.randn(n, 3, 32, 32, generator=g)
-            y = torch.randint(0, 10, (n,), generator=g)
+            y = torch.randint(0, n_classes, (n,), generator=g)
             # plant a learnable signal: shift channel 0 by the class index
             x[:, 0] += y.float().view(-1, 1, 1) * 0.5
             return TensorDataset(x, y)
@@ -133,17 +162,24 @@ def load_split_cifar(data_dir: str, smoke: bool):
         import torchvision.transforms as T
         tf = T.Compose([T.ToTensor(),
                         T.Normalize((0.5, 0.5, 0.5), (0.25, 0.25, 0.25))])
-        full_train = torchvision.datasets.CIFAR10(
-            data_dir, train=True, download=True, transform=tf)
-        full_test = torchvision.datasets.CIFAR10(
-            data_dir, train=False, download=True, transform=tf)
+        cls = (torchvision.datasets.CIFAR10 if dataset == "cifar10"
+               else torchvision.datasets.CIFAR100)
+        try:
+            full_train = cls(data_dir, train=True, download=True, transform=tf)
+            full_test = cls(data_dir, train=False, download=True, transform=tf)
+        except RuntimeError:
+            print(f"torchvision download failed for {dataset}, "
+                  f"falling back to HuggingFace uoft-cs/{dataset}")
+            full_train = _HFCifarSplit(dataset, "train", tf)
+            full_test = _HFCifarSplit(dataset, "test", tf)
         train_targets = torch.tensor(full_train.targets)
         test_targets = torch.tensor(full_test.targets)
 
     train_subsets, test_subsets = [], []
-    for a, b in TASKS:
-        tr_idx = ((train_targets == a) | (train_targets == b)).nonzero().flatten()
-        te_idx = ((test_targets == a) | (test_targets == b)).nonzero().flatten()
+    for classes in TASKS:
+        cls_t = torch.tensor(classes)
+        tr_idx = torch.isin(train_targets, cls_t).nonzero().flatten()
+        te_idx = torch.isin(test_targets, cls_t).nonzero().flatten()
         train_subsets.append(Subset(full_train, tr_idx.tolist()))
         test_subsets.append(Subset(full_test, te_idx.tolist()))
     return train_subsets, test_subsets
@@ -160,11 +196,12 @@ def _accuracy(model, loader, device) -> float:
     return correct / total
 
 
-def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke):
+def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
+            dataset="cifar10"):
     torch.manual_seed(seed)
     np.random.seed(seed)
-    train_subsets, test_subsets = load_split_cifar(data_dir, smoke)
-    model = TinyCNN().to(device)
+    train_subsets, test_subsets = load_split_cifar(data_dir, smoke, dataset)
+    model = TinyCNN(100 if dataset == "cifar100" else 10).to(device)
     opt = make_variant(variant, model)
     criterion = nn.CrossEntropyLoss()
     test_loaders = [DataLoader(s, batch_size=512) for s in test_subsets]
@@ -220,13 +257,22 @@ def _append(path, header, row):
         w.writerow(row)
 
 
-def _already_done(results_dir, variant, seed) -> bool:
-    path = os.path.join(results_dir, "continual_summary.csv")
+def _csv_suffix(dataset: str) -> str:
+    # cifar100 rows go to separate files so they can't collide with the
+    # pre---dataset-flag cifar10 CSVs (which lack the dataset column)
+    return "" if dataset == "cifar10" else f"_{dataset}"
+
+
+def _already_done(results_dir, dataset, variant, seed) -> bool:
+    path = os.path.join(
+        results_dir, f"continual_summary{_csv_suffix(dataset)}.csv")
     if not os.path.exists(path):
         return False
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
-            if r["variant"] == variant and int(r["seed"]) == seed:
+            # rows written before the --dataset flag existed are cifar10
+            if (r.get("dataset", "cifar10") == dataset
+                    and r["variant"] == variant and int(r["seed"]) == seed):
                 return True
     return False
 
@@ -239,10 +285,18 @@ def main():
                     default=[0, 1, 2, 3, 4])
     ap.add_argument("--epochs-per-task", type=int, default=5)
     ap.add_argument("--batch", type=int, default=128)
+    ap.add_argument("--dataset", choices=["cifar10", "cifar100"],
+                    default="cifar10",
+                    help="cifar10 = 5 tasks x 2 classes; cifar100 = "
+                         "10 tasks x 10 classes (harder, standard in the "
+                         "continual-learning literature)")
     ap.add_argument("--data-dir", default="./data")
     ap.add_argument("--results-dir", default="./results")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
+
+    global TASKS
+    TASKS = make_tasks(args.dataset)
 
     if args.smoke:
         args.seeds = args.seeds[:1]
@@ -255,27 +309,31 @@ def main():
     print(f"device={device}  results={os.path.abspath(args.results_dir)}",
           flush=True)
 
-    detail_csv = os.path.join(args.results_dir, "continual_tasks.csv")
-    summary_csv = os.path.join(args.results_dir, "continual_summary.csv")
+    sfx = _csv_suffix(args.dataset)
+    detail_csv = os.path.join(args.results_dir, f"continual_tasks{sfx}.csv")
+    summary_csv = os.path.join(args.results_dir, f"continual_summary{sfx}.csv")
 
     for variant in args.variants:
         for seed in args.seeds:
-            if _already_done(args.results_dir, variant, seed):
-                print(f"skip (done): {variant}/s{seed}", flush=True)
+            if _already_done(args.results_dir, args.dataset, variant, seed):
+                print(f"skip (done): {args.dataset}/{variant}/s{seed}",
+                      flush=True)
                 continue
-            print(f"run: {variant}/s{seed}", flush=True)
+            print(f"run: {args.dataset}/{variant}/s{seed}", flush=True)
             t0 = time.time()
             r = run_one(variant, seed, args.epochs_per_task, args.batch,
-                        args.data_dir, device, args.smoke)
+                        args.data_dir, device, args.smoke,
+                        dataset=args.dataset)
             for i in range(len(TASKS)):
                 _append(detail_csv,
-                        ["variant", "seed", "task", "acc_after", "acc_final"],
-                        [variant, seed, i,
+                        ["dataset", "variant", "seed", "task", "acc_after",
+                         "acc_final"],
+                        [args.dataset, variant, seed, i,
                          f"{r['acc_after'][i]:.5f}", f"{r['acc_final'][i]:.5f}"])
             _append(summary_csv,
-                    ["variant", "seed", "forgetting", "mean_final_acc",
-                     "total_sec"],
-                    [variant, seed, f"{r['forgetting']:.5f}",
+                    ["dataset", "variant", "seed", "forgetting",
+                     "mean_final_acc", "total_sec"],
+                    [args.dataset, variant, seed, f"{r['forgetting']:.5f}",
                      f"{r['mean_final_acc']:.5f}", f"{time.time() - t0:.0f}"])
             print(f"  -> forgetting={r['forgetting']:+.4f} "
                   f"mean_final_acc={r['mean_final_acc']:.4f}", flush=True)

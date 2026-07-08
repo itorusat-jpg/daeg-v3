@@ -75,19 +75,32 @@ class TabularMLP(nn.Module):
         return self.net(x)
 
 
+def make_resnet18(n_classes: int) -> nn.Module:
+    """Standard torchvision ResNet-18 with the usual CIFAR-style stem
+    (3x3 stride-1 conv, no initial maxpool) so 32-64px inputs aren't
+    downsampled into nothing. This is the conventional 'CIFAR ResNet-18'
+    every optimizer paper uses, so results are directly comparable."""
+    import torchvision
+    m = torchvision.models.resnet18(weights=None, num_classes=n_classes)
+    m.conv1 = nn.Conv2d(3, 64, kernel_size=3, stride=1, padding=1, bias=False)
+    m.maxpool = nn.Identity()
+    return m
+
+
 # ── Datasets ──────────────────────────────────────────────────────────────────
 
 
-class _HFCifar(torch.utils.data.Dataset):
-    """CIFAR-10/100 via the official uoft-cs mirrors on HuggingFace.
+class _HFImageDataset(torch.utils.data.Dataset):
+    """Image classification datasets via HuggingFace hub mirrors.
     Images arrive as PIL, so the exact same torchvision transform
-    pipelines apply unchanged; labels use CIFAR-100's fine labels to
-    match torchvision's CIFAR100 class."""
+    pipelines apply unchanged."""
 
-    def __init__(self, name: str, split: str, transform):
+    def __init__(self, repo: str, split: str, img_key: str, label_key: str,
+                 transform):
         from datasets import load_dataset as hf_load  # pip install datasets
-        self.ds = hf_load(f"uoft-cs/{name}", split=split)
-        self.label_key = "label" if name == "cifar10" else "fine_label"
+        self.ds = hf_load(repo, split=split)
+        self.img_key = img_key
+        self.label_key = label_key
         self.transform = transform
 
     def __len__(self):
@@ -95,10 +108,21 @@ class _HFCifar(torch.utils.data.Dataset):
 
     def __getitem__(self, i):
         ex = self.ds[i]
-        return self.transform(ex["img"]), ex[self.label_key]
+        img = ex[self.img_key]
+        if img.mode != "RGB":  # tiny-imagenet has some grayscale images
+            img = img.convert("RGB")
+        return self.transform(img), ex[self.label_key]
 
 
-def load_dataset(name: str, data_dir: str, smoke: bool):
+def _HFCifar(name: str, split: str, transform):
+    label_key = "label" if name == "cifar10" else "fine_label"
+    return _HFImageDataset(f"uoft-cs/{name}", split, "img", label_key,
+                           transform)
+
+
+def load_dataset(name: str, data_dir: str, smoke: bool, model: str = "smallcnn"):
+    model_fn_for = (make_resnet18 if model == "resnet18" else SmallCNN)
+
     if smoke:
         g = torch.Generator().manual_seed(0)
         x = torch.randn(512, 3, 32, 32, generator=g)
@@ -106,7 +130,23 @@ def load_dataset(name: str, data_dir: str, smoke: bool):
         xt = torch.randn(128, 3, 32, 32, generator=g)
         yt = torch.randint(0, 10, (128,), generator=g)
         return (TensorDataset(x, y), TensorDataset(xt, yt),
-                lambda: SmallCNN(10))
+                lambda: model_fn_for(10))
+
+    if name == "tinyimagenet":
+        # 200 classes, 64x64 -- the standard 'small ImageNet'. No official
+        # torchvision loader, so HF is the primary source, not a fallback.
+        # SmallCNN's head is hard-wired for 32px inputs, so this dataset
+        # always uses the ResNet-18 regardless of --model.
+        import torchvision.transforms as T
+        norm = T.Normalize((0.5, 0.5, 0.5), (0.25, 0.25, 0.25))
+        train_tf = T.Compose([T.RandomCrop(64, padding=4),
+                              T.RandomHorizontalFlip(), T.ToTensor(), norm])
+        test_tf = T.Compose([T.ToTensor(), norm])
+        train = _HFImageDataset("zh-plus/tiny-imagenet", "train",
+                                "image", "label", train_tf)
+        test = _HFImageDataset("zh-plus/tiny-imagenet", "valid",
+                               "image", "label", test_tf)
+        return train, test, lambda: make_resnet18(200)
 
     if name in ("cifar10", "cifar100"):
         import torchvision
@@ -129,7 +169,7 @@ def load_dataset(name: str, data_dir: str, smoke: bool):
                   f"falling back to HuggingFace uoft-cs/{name}")
             train = _HFCifar(name, "train", train_tf)
             test = _HFCifar(name, "test", test_tf)
-        return train, test, lambda: SmallCNN(n)
+        return train, test, lambda: model_fn_for(n)
 
     if name == "covtype":
         from sklearn.datasets import fetch_covtype
@@ -251,11 +291,12 @@ def _n_classes(dataset: str, smoke: bool) -> int:
 
 
 def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
-            results_dir, device, smoke, label_noise=0.0, dataset_tag=None):
+            results_dir, device, smoke, label_noise=0.0, dataset_tag=None,
+            model="smallcnn"):
     torch.manual_seed(seed)
     np.random.seed(seed)
 
-    train, test, model_fn = load_dataset(dataset, data_dir, smoke)
+    train, test, model_fn = load_dataset(dataset, data_dir, smoke, model)
     if label_noise > 0:
         train = corrupt_labels(train, label_noise,
                                _n_classes(dataset, smoke), seed)
@@ -356,6 +397,11 @@ def main():
                     help="fraction of train labels to corrupt (e.g. 0.2); "
                          "rows are tagged <dataset>_ln<pct> so clean and "
                          "noisy results coexist in the same CSVs")
+    ap.add_argument("--model", choices=["smallcnn", "resnet18"],
+                    default="smallcnn",
+                    help="architecture for cifar10/100; rows are tagged "
+                         "<dataset>_r18 for resnet18 so both coexist in "
+                         "the same CSVs (tinyimagenet always uses resnet18)")
     ap.add_argument("--smoke", action="store_true",
                     help="synthetic data, 2 epochs, CPU-friendly plumbing test")
     args = ap.parse_args()
@@ -373,6 +419,8 @@ def main():
     for dataset in args.datasets:
         tag = (f"{dataset}_ln{int(args.label_noise * 100)}"
                if args.label_noise > 0 else dataset)
+        if args.model == "resnet18" and dataset.startswith("cifar"):
+            tag += "_r18"
         for opt_name in args.optimizers:
             for seed in args.seeds:
                 if _already_done(args.results_dir, tag, opt_name, seed):
@@ -384,7 +432,8 @@ def main():
                 res = run_one(dataset, opt_name, seed, args.epochs,
                               args.batch, args.data_dir, args.results_dir,
                               device, args.smoke,
-                              label_noise=args.label_noise, dataset_tag=tag)
+                              label_noise=args.label_noise, dataset_tag=tag,
+                              model=args.model)
                 _append(os.path.join(args.results_dir, "finals.csv"),
                         ["dataset", "optimizer", "seed", "final_acc",
                          "best_acc", "total_sec"],
