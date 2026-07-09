@@ -133,6 +133,14 @@ def make_variant(name: str, model: nn.Module):
         opt = AblatedDAEG(model.parameters(), lr=1e-3)
         _goldbal_wrap(opt.continuum)
         return opt
+    if name == "omnis":
+        # the assembly test (corpus operator A(+)B = A + B + phi*(A(x)B)):
+        # mechanisms that may be weak alone can work as a whole -- breath
+        # (touch + live proportions) + golden continuum balance + the
+        # alchemy lr stages, all on one optimizer
+        opt = AblatedDAEG(model.parameters(), lr=1e-3)
+        _goldbal_wrap(opt.continuum)
+        return opt
     if name == "ladder":
         # phi-staggered periods, partial: of the two accessible timescales
         # (rubber EMA tau~10, Phi-Pi period T_p) only T_p is an attribute,
@@ -313,10 +321,11 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     criterion = nn.CrossEntropyLoss()
     test_loaders = [DataLoader(s, batch_size=512) for s in test_subsets]
 
-    fisher = (FisherMemory() if variant in ("daeg_fisher", "arbiter", "breath")
+    fisher = (FisherMemory()
+              if variant in ("daeg_fisher", "arbiter", "breath", "omnis")
               else None)
     sched = (HybridLRScheduler(opt, multipliers=ALCHEMY_LR)
-             if variant == "alchemy" else None)
+             if variant in ("alchemy", "omnis") else None)
 
     acc_after = []
     for t_idx, train_set in enumerate(train_subsets):
@@ -332,7 +341,7 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                 if fisher is not None and fisher.has_snapshot:
                     if variant == "arbiter":
                         _arbiter_touch(fisher, model)
-                    elif variant == "breath":
+                    elif variant in ("breath", "omnis"):
                         _arbiter_touch(fisher, model,
                                        alpha=opt.alpha, beta=opt.beta)
                     else:
