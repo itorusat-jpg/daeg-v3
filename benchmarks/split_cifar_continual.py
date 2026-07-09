@@ -18,6 +18,10 @@ Variants (chosen from the ablation study in continual_ablation.py):
     daeg_full       AdamWithDAEGModulation (all mechanisms)
     continuum_only  DAEG with state-damping and rubber disabled --
                     isolates the mechanism the ablation identified
+    arbiter         daeg_full + directional gradient arbiter: the collision
+                    with consolidated knowledge is softened (never zeroed)
+                    while the snapshot drifts gently toward the present;
+                    both sides yield in golden-ratio proportion
 
 Incremental & resumable like full_benchmark.py: one row per finished
 (variant, seed) in continual_summary.csv; already-done pairs are skipped.
@@ -91,7 +95,7 @@ class TinyCNN(nn.Module):
 def make_variant(name: str, model: nn.Module):
     if name == "adam":
         return torch.optim.Adam(model.parameters(), lr=1e-3)
-    if name in ("daeg_full", "daeg_fisher"):
+    if name in ("daeg_full", "daeg_fisher", "arbiter"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
     if name == "resonant":
         return ResonantDAEG(model.parameters(), lr=1e-3)
@@ -99,6 +103,52 @@ def make_variant(name: str, model: nn.Module):
         return AblatedDAEG(model.parameters(), lr=1e-3,
                            disable=ABLATION[name])
     raise ValueError(f"unknown variant {name!r}")
+
+
+PHI_INV = 1.0 / 1.61803398875
+# share of a knowledge collision that is softened away at full Fisher
+# importance: the new movement yields to the old by phi^-1, so at most
+# 1 - phi^-2 ~ 0.618 of the colliding component is removed -- never all
+# of it (a touch, not a wall)
+_ARBITER_YIELD_NEW = 1.0 - PHI_INV ** 2
+# rate at which the old snapshot itself drifts toward the present: the
+# old yields to the new by the complementary phi^-2 share, spread over
+# ~a task's worth of steps
+_ARBITER_YIELD_OLD = PHI_INV ** 2 * 1e-3
+
+
+def _arbiter_touch(fisher, model):
+    """Directional 'gentle touch' between old and new knowledge.
+
+    Per parameter tensor, the gradient is split into the component that
+    collides with consolidated knowledge (descent that pushes the weights
+    further away from the task-A snapshot theta_A) and the component that
+    passes by untouched. Unlike EWC-style penalties (which fight the whole
+    displacement) or hard gradient projection (which zeroes the collision),
+    both sides give ground in golden-ratio proportion: the colliding part
+    of the new step is softened by up to phi^-1 but never zeroed, and
+    theta_A itself drifts phi^-2-gently toward the present weights.
+    """
+    for i, p in enumerate(model.parameters()):
+        key = f"p{i}"
+        if p.grad is None or key not in fisher.theta_A:
+            continue
+        f = fisher.fisher_norm.get(key, 0.0)
+        if f <= 0.0:
+            continue
+        theta_a = torch.from_numpy(fisher.theta_A[key]).to(p)
+        w = p.detach() - theta_a
+        w_norm = w.norm()
+        if w_norm < 1e-12:
+            continue
+        w_hat = w / w_norm
+        # descent moves along -grad, so the collision (descent increasing
+        # the distance from theta_A) is the grad component with proj < 0
+        proj = torch.sum(p.grad * w_hat)
+        if proj < 0:
+            p.grad.sub_(f * _ARBITER_YIELD_NEW * proj * w_hat)
+        fisher.theta_A[key] += _ARBITER_YIELD_OLD * (
+            p.detach().cpu().numpy() - fisher.theta_A[key])
 
 
 def _param_grads_numpy(model):
@@ -209,7 +259,7 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     criterion = nn.CrossEntropyLoss()
     test_loaders = [DataLoader(s, batch_size=512) for s in test_subsets]
 
-    fisher = FisherMemory() if variant == "daeg_fisher" else None
+    fisher = FisherMemory() if variant in ("daeg_fisher", "arbiter") else None
 
     acc_after = []
     for t_idx, train_set in enumerate(train_subsets):
@@ -223,13 +273,17 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                 loss = criterion(model(x), y)
                 loss.backward()
                 if fisher is not None and fisher.has_snapshot:
-                    # elastic pull toward previous-task weights, gradient-space
-                    for i, p in enumerate(model.parameters()):
-                        if p.grad is None:
-                            continue
-                        pen = fisher.get_penalty(
-                            f"p{i}", p.detach().cpu().numpy())
-                        p.grad.add_(torch.from_numpy(pen).to(p.grad))
+                    if variant == "arbiter":
+                        _arbiter_touch(fisher, model)
+                    else:
+                        # elastic pull toward previous-task weights,
+                        # gradient-space (daeg_fisher / EWC-style)
+                        for i, p in enumerate(model.parameters()):
+                            if p.grad is None:
+                                continue
+                            pen = fisher.get_penalty(
+                                f"p{i}", p.detach().cpu().numpy())
+                            p.grad.add_(torch.from_numpy(pen).to(p.grad))
                 if isinstance(opt, ResonantDAEG):
                     opt.step(x_current=x)
                 else:
