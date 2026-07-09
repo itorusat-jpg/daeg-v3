@@ -109,11 +109,38 @@ class TinyCNN(nn.Module):
         return self.net(x)
 
 
+def _goldbal_wrap(continuum):
+    """Corpus law (Интеграции с Continuum §6.7): balance = alpha/beta = phi.
+    After each raw Continuum update, alpha is pulled phi^-2-gently toward
+    phi^-1 (the golden point) instead of drifting freely around 0.5."""
+    raw_update = continuum.update
+
+    def update(A, I):
+        raw_update(A=A, I=I)
+        continuum.alpha += PHI_INV ** 2 * (PHI_INV - continuum.alpha)
+        continuum.beta = 1.0 - continuum.alpha
+        return continuum.alpha, continuum.beta
+
+    continuum.update = update
+
+
 def make_variant(name: str, model: nn.Module):
     if name == "adam":
         return torch.optim.Adam(model.parameters(), lr=1e-3)
     if name in ("daeg_full", "daeg_fisher", "arbiter", "breath", "alchemy"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
+    if name == "goldbal":
+        opt = AblatedDAEG(model.parameters(), lr=1e-3)
+        _goldbal_wrap(opt.continuum)
+        return opt
+    if name == "ladder":
+        # phi-staggered periods, partial: of the two accessible timescales
+        # (rubber EMA tau~10, Phi-Pi period T_p) only T_p is an attribute,
+        # so set T_p = phi * tau_rubber. The FULL 1:phi:phi^2:phi^3 ladder
+        # needs core changes (hardcoded EMA constants) -- v3 work.
+        opt = AblatedDAEG(model.parameters(), lr=1e-3)
+        opt.T_p = 10.0 * (1.0 / PHI_INV)
+        return opt
     if name == "resonant":
         return ResonantDAEG(model.parameters(), lr=1e-3)
     if name in ABLATION:
