@@ -227,11 +227,50 @@ class Lion(torch.optim.Optimizer):
         return loss
 
 
+PHI_INV = 1.0 / 1.61803398875
+
+# Alchemy stage -> lr scaling (ported from split_cifar_continual.py; the
+# corpus table: Нигредо lr_max, Цитринитас lr_mid, Рубедо lr_min). Its
+# native profile is LONG trainings where the stages have time to live --
+# the split-CIFAR scout (5 epochs/task) barely engaged them.
+ALCHEMY_LR = {
+    "INIT": 1.0, "LEARN": 1.0, "CONF": 1.0, "CURIOUS": 1.0,
+    "UNCERT": 1.0, "BALANCE": 1.0,
+    "FOOL": 10.0, "SURPRISE": 10.0,
+    "PRIDE": 0.1, "OVER": 0.1,
+}
+
+
+def _goldbal_wrap(continuum):
+    """Corpus law (Интеграции с Continuum §6.7): balance = alpha/beta = phi.
+    After each raw update alpha is pulled phi^-2-gently toward phi^-1.
+    Native profile: run-to-run reproducibility on long trainings."""
+    raw_update = continuum.update
+
+    def update(A, I):
+        raw_update(A=A, I=I)
+        continuum.alpha += PHI_INV ** 2 * (PHI_INV - continuum.alpha)
+        continuum.beta = 1.0 - continuum.alpha
+        return continuum.alpha, continuum.beta
+
+    continuum.update = update
+
+
 def make_optimizer(name: str, model: nn.Module, total_steps: int):
     """Returns (torch_optimizer, daeg_pure_modulator_or_None)."""
     params = model.parameters()
     if name == "adam":
         return torch.optim.Adam(params, lr=1e-3), None
+    if name == "daeg_alchemy":
+        # scheduler attached in run_one (needs the optimizer instance)
+        from daeg import AdamWithDAEGModulation
+        return AdamWithDAEGModulation(params, lr=1e-3,
+                                      use_meta_tuner=False), None
+    if name == "daeg_goldbal":
+        from daeg import AdamWithDAEGModulation
+        opt = AdamWithDAEGModulation(params, lr=1e-3, use_meta_tuner=False)
+        _goldbal_wrap(opt.continuum)
+        return opt, None
     if name == "adamw":
         return torch.optim.AdamW(params, lr=1e-3, weight_decay=1e-2), None
     if name == "lion":
@@ -308,6 +347,13 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
     total_steps = epochs * len(train_dl)
     opt, pure = make_optimizer(optimizer_name, model, total_steps)
     criterion = nn.CrossEntropyLoss()
+    sched = None
+    stage_counter = None
+    if optimizer_name == "daeg_alchemy":
+        from collections import Counter
+        from daeg.hybrid import HybridLRScheduler
+        sched = HybridLRScheduler(opt, multipliers=ALCHEMY_LR)
+        stage_counter = Counter()
 
     epochs_csv = os.path.join(results_dir, "epochs.csv")
     step = 0
@@ -331,6 +377,9 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
                         p.grad = pure.modulate_gradient(
                             p.grad, probs, float(loss), rhythm, id(p))
             opt.step()
+            if sched is not None:
+                sched.step()
+                stage_counter[opt.current_state] += 1
             losses.append(float(loss))
 
         model.eval()
@@ -351,6 +400,12 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
         print(f"  {dataset_tag}/{optimizer_name}/s{seed} "
               f"epoch {epoch}/{epochs}: loss={np.mean(losses):.4f} "
               f"acc={acc:.4f}", flush=True)
+
+    if stage_counter is not None:
+        # did the stages actually live? (the scout's blind spot)
+        counts = ", ".join(f"{s}={n}" for s, n in stage_counter.most_common())
+        print(f"  {dataset_tag}/{optimizer_name}/s{seed} "
+              f"stage counts: {counts}", flush=True)
 
     return {"final_acc": acc, "best_acc": best_acc}
 
