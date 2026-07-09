@@ -165,11 +165,14 @@ def load_split_cifar(data_dir: str, smoke: bool, dataset: str = "cifar10"):
         cls = (torchvision.datasets.CIFAR10 if dataset == "cifar10"
                else torchvision.datasets.CIFAR100)
         try:
-            full_train = cls(data_dir, train=True, download=True, transform=tf)
-            full_test = cls(data_dir, train=False, download=True, transform=tf)
+            # download=False: reuse a local copy if present, but never hit
+            # cs.toronto.edu -- when it is up at all it serves at kB/s.
+            # uoft-cs/* on HuggingFace is the same official data (same
+            # images, same splits) on a fast CDN.
+            full_train = cls(data_dir, train=True, download=False, transform=tf)
+            full_test = cls(data_dir, train=False, download=False, transform=tf)
         except RuntimeError:
-            print(f"torchvision download failed for {dataset}, "
-                  f"falling back to HuggingFace uoft-cs/{dataset}")
+            print(f"no local {dataset} copy, loading from HuggingFace uoft-cs/{dataset}")
             full_train = _HFCifarSplit(dataset, "train", tf)
             full_test = _HFCifarSplit(dataset, "test", tf)
         train_targets = torch.tensor(full_train.targets)
