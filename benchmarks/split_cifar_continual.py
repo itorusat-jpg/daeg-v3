@@ -22,6 +22,10 @@ Variants (chosen from the ablation study in continual_ablation.py):
                     with consolidated knowledge is softened (never zeroed)
                     while the snapshot drifts gently toward the present;
                     both sides yield in golden-ratio proportion
+    breath          arbiter whose yield proportions breathe with the
+                    optimizer's live Continuum alpha/beta balance
+    alchemy         daeg_full + HybridLRScheduler with the alchemy-stage
+                    lr table (Нигредо x10, Цитринитас x1, Рубедо x0.1)
 
 Incremental & resumable like full_benchmark.py: one row per finished
 (variant, seed) in continual_summary.csv; already-done pairs are skipped.
@@ -50,7 +54,20 @@ from torch.utils.data import DataLoader, TensorDataset, Subset
 
 from continual_ablation import AblatedDAEG  # noqa: E402  (shared subclass)
 from daeg.fisher import FisherMemory  # noqa: E402
+from daeg.hybrid import HybridLRScheduler  # noqa: E402
 from daeg.resonant import ResonantDAEG  # noqa: E402
+
+# Alchemy stage -> lr scaling (from the corpus doc "Интеграции систем",
+# Алхимия x DAEG, table 4.7: Нигредо lr_max=0.1, Цитринитас lr_mid=0.01,
+# Рубедо lr_min=0.001 -> relative x10 / x1 / x0.1 around the base lr).
+# Нигредо (разложение старого): FOOL/SURPRISE; Цитринитас (накопление):
+# LEARN/CONF/CURIOUS + neutral states; Рубедо (рождение нового): PRIDE/OVER.
+ALCHEMY_LR = {
+    "INIT": 1.0, "LEARN": 1.0, "CONF": 1.0, "CURIOUS": 1.0,
+    "UNCERT": 1.0, "BALANCE": 1.0,
+    "FOOL": 10.0, "SURPRISE": 10.0,
+    "PRIDE": 0.1, "OVER": 0.1,
+}
 
 # ablation combos reusable via --variants (real-data ablation)
 ABLATION = {
@@ -95,7 +112,7 @@ class TinyCNN(nn.Module):
 def make_variant(name: str, model: nn.Module):
     if name == "adam":
         return torch.optim.Adam(model.parameters(), lr=1e-3)
-    if name in ("daeg_full", "daeg_fisher", "arbiter"):
+    if name in ("daeg_full", "daeg_fisher", "arbiter", "breath", "alchemy"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
     if name == "resonant":
         return ResonantDAEG(model.parameters(), lr=1e-3)
@@ -117,7 +134,7 @@ _ARBITER_YIELD_NEW = 1.0 - PHI_INV ** 2
 _ARBITER_YIELD_OLD = PHI_INV ** 2 * 1e-3
 
 
-def _arbiter_touch(fisher, model):
+def _arbiter_touch(fisher, model, alpha=None, beta=None):
     """Directional 'gentle touch' between old and new knowledge.
 
     Per parameter tensor, the gradient is split into the component that
@@ -128,7 +145,17 @@ def _arbiter_touch(fisher, model):
     both sides give ground in golden-ratio proportion: the colliding part
     of the new step is softened by up to phi^-1 but never zeroed, and
     theta_A itself drifts phi^-2-gently toward the present weights.
+
+    When alpha/beta are given (the 'breath' variant), the proportions
+    breathe with the optimizer's live Continuum balance instead of being
+    fixed: the passive side (protection of the old) scales with beta
+    (depth of accumulated context) and the active side (the snapshot's
+    drift toward the present) scales with alpha (intensity of new action).
+    alpha=beta=None reproduces the static arbiter exactly.
     """
+    protect = _ARBITER_YIELD_NEW if beta is None else _ARBITER_YIELD_NEW * 2.0 * beta
+    protect = min(protect, 0.9)  # a touch, never a wall
+    drift = _ARBITER_YIELD_OLD if alpha is None else _ARBITER_YIELD_OLD * 2.0 * alpha
     for i, p in enumerate(model.parameters()):
         key = f"p{i}"
         if p.grad is None or key not in fisher.theta_A:
@@ -146,8 +173,8 @@ def _arbiter_touch(fisher, model):
         # the distance from theta_A) is the grad component with proj < 0
         proj = torch.sum(p.grad * w_hat)
         if proj < 0:
-            p.grad.sub_(f * _ARBITER_YIELD_NEW * proj * w_hat)
-        fisher.theta_A[key] += _ARBITER_YIELD_OLD * (
+            p.grad.sub_(f * protect * proj * w_hat)
+        fisher.theta_A[key] += drift * (
             p.detach().cpu().numpy() - fisher.theta_A[key])
 
 
@@ -259,7 +286,10 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     criterion = nn.CrossEntropyLoss()
     test_loaders = [DataLoader(s, batch_size=512) for s in test_subsets]
 
-    fisher = FisherMemory() if variant in ("daeg_fisher", "arbiter") else None
+    fisher = (FisherMemory() if variant in ("daeg_fisher", "arbiter", "breath")
+              else None)
+    sched = (HybridLRScheduler(opt, multipliers=ALCHEMY_LR)
+             if variant == "alchemy" else None)
 
     acc_after = []
     for t_idx, train_set in enumerate(train_subsets):
@@ -275,6 +305,9 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                 if fisher is not None and fisher.has_snapshot:
                     if variant == "arbiter":
                         _arbiter_touch(fisher, model)
+                    elif variant == "breath":
+                        _arbiter_touch(fisher, model,
+                                       alpha=opt.alpha, beta=opt.beta)
                     else:
                         # elastic pull toward previous-task weights,
                         # gradient-space (daeg_fisher / EWC-style)
@@ -288,6 +321,8 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                     opt.step(x_current=x)
                 else:
                     opt.step()
+                if sched is not None:
+                    sched.step()
         if fisher is not None:
             _fisher_task_end(fisher, model, dl, criterion, device)
         acc = _accuracy(model, test_loaders[t_idx], device)
