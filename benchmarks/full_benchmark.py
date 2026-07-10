@@ -350,9 +350,12 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
     sched = None
     stage_counter = None
     if optimizer_name == "daeg_alchemy":
-        from collections import Counter
         from daeg.hybrid import HybridLRScheduler
         sched = HybridLRScheduler(opt, multipliers=ALCHEMY_LR)
+    # v3: state telemetry for EVERY daeg optimizer -- the live check of the
+    # detector recalibration (v2.3 sat in INIT 41% of long runs)
+    if hasattr(opt, "current_state") or pure is not None:
+        from collections import Counter
         stage_counter = Counter()
 
     epochs_csv = os.path.join(results_dir, "epochs.csv")
@@ -379,7 +382,10 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
             opt.step()
             if sched is not None:
                 sched.step()
-                stage_counter[opt.current_state] += 1
+            if stage_counter is not None:
+                state = (opt.current_state if hasattr(opt, "current_state")
+                         else pure.state_manager.current_state)
+                stage_counter[state] += 1
             losses.append(float(loss.detach()))
 
         model.eval()
