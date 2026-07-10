@@ -18,6 +18,14 @@ Variants (chosen from the ablation study in continual_ablation.py):
     daeg_full       AdamWithDAEGModulation (all mechanisms)
     continuum_only  DAEG with state-damping and rubber disabled --
                     isolates the mechanism the ablation identified
+    arbiter         daeg_full + directional gradient arbiter: the collision
+                    with consolidated knowledge is softened (never zeroed)
+                    while the snapshot drifts gently toward the present;
+                    both sides yield in golden-ratio proportion
+    breath          arbiter whose yield proportions breathe with the
+                    optimizer's live Continuum alpha/beta balance
+    alchemy         daeg_full + HybridLRScheduler with the alchemy-stage
+                    lr table (Нигредо x10, Цитринитас x1, Рубедо x0.1)
 
 Incremental & resumable like full_benchmark.py: one row per finished
 (variant, seed) in continual_summary.csv; already-done pairs are skipped.
@@ -46,7 +54,20 @@ from torch.utils.data import DataLoader, TensorDataset, Subset
 
 from continual_ablation import AblatedDAEG  # noqa: E402  (shared subclass)
 from daeg.fisher import FisherMemory  # noqa: E402
+from daeg.hybrid import HybridLRScheduler  # noqa: E402
 from daeg.resonant import ResonantDAEG  # noqa: E402
+
+# Alchemy stage -> lr scaling (from the corpus doc "Интеграции систем",
+# Алхимия x DAEG, table 4.7: Нигредо lr_max=0.1, Цитринитас lr_mid=0.01,
+# Рубедо lr_min=0.001 -> relative x10 / x1 / x0.1 around the base lr).
+# Нигредо (разложение старого): FOOL/SURPRISE; Цитринитас (накопление):
+# LEARN/CONF/CURIOUS + neutral states; Рубедо (рождение нового): PRIDE/OVER.
+ALCHEMY_LR = {
+    "INIT": 1.0, "LEARN": 1.0, "CONF": 1.0, "CURIOUS": 1.0,
+    "UNCERT": 1.0, "BALANCE": 1.0,
+    "FOOL": 10.0, "SURPRISE": 10.0,
+    "PRIDE": 0.1, "OVER": 0.1,
+}
 
 # ablation combos reusable via --variants (real-data ablation)
 ABLATION = {
@@ -58,7 +79,16 @@ ABLATION = {
     "continuum_only": ("state", "rubber"),
 }
 
-TASKS = [(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)]
+# class groups per task; cifar10 = 5 tasks x 2 classes (the original
+# protocol), cifar100 = 10 tasks x 10 classes (the standard harder
+# split-CIFAR-100 protocol from the continual-learning literature)
+def make_tasks(dataset: str):
+    if dataset == "cifar100":
+        return [tuple(range(i * 10, (i + 1) * 10)) for i in range(10)]
+    return [(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)]
+
+
+TASKS = make_tasks("cifar10")  # rebound in main() from --dataset
 
 
 class TinyCNN(nn.Module):
@@ -79,17 +109,108 @@ class TinyCNN(nn.Module):
         return self.net(x)
 
 
+def _goldbal_wrap(continuum):
+    """Corpus law (Интеграции с Continuum §6.7): balance = alpha/beta = phi.
+    After each raw Continuum update, alpha is pulled phi^-2-gently toward
+    phi^-1 (the golden point) instead of drifting freely around 0.5."""
+    raw_update = continuum.update
+
+    def update(A, I):
+        raw_update(A=A, I=I)
+        continuum.alpha += PHI_INV ** 2 * (PHI_INV - continuum.alpha)
+        continuum.beta = 1.0 - continuum.alpha
+        return continuum.alpha, continuum.beta
+
+    continuum.update = update
+
+
 def make_variant(name: str, model: nn.Module):
     if name == "adam":
         return torch.optim.Adam(model.parameters(), lr=1e-3)
-    if name in ("daeg_full", "daeg_fisher"):
+    if name in ("daeg_full", "daeg_fisher", "arbiter", "breath", "alchemy"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
+    if name == "goldbal":
+        opt = AblatedDAEG(model.parameters(), lr=1e-3)
+        _goldbal_wrap(opt.continuum)
+        return opt
+    if name == "omnis":
+        # the assembly test (corpus operator A(+)B = A + B + phi*(A(x)B)):
+        # mechanisms that may be weak alone can work as a whole -- breath
+        # (touch + live proportions) + golden continuum balance + the
+        # alchemy lr stages, all on one optimizer
+        opt = AblatedDAEG(model.parameters(), lr=1e-3)
+        _goldbal_wrap(opt.continuum)
+        return opt
+    if name == "ladder":
+        # phi-staggered periods, partial: of the two accessible timescales
+        # (rubber EMA tau~10, Phi-Pi period T_p) only T_p is an attribute,
+        # so set T_p = phi * tau_rubber. The FULL 1:phi:phi^2:phi^3 ladder
+        # needs core changes (hardcoded EMA constants) -- v3 work.
+        opt = AblatedDAEG(model.parameters(), lr=1e-3)
+        opt.T_p = 10.0 * (1.0 / PHI_INV)
+        return opt
     if name == "resonant":
         return ResonantDAEG(model.parameters(), lr=1e-3)
     if name in ABLATION:
         return AblatedDAEG(model.parameters(), lr=1e-3,
                            disable=ABLATION[name])
     raise ValueError(f"unknown variant {name!r}")
+
+
+PHI_INV = 1.0 / 1.61803398875
+# share of a knowledge collision that is softened away at full Fisher
+# importance: the new movement yields to the old by phi^-1, so at most
+# 1 - phi^-2 ~ 0.618 of the colliding component is removed -- never all
+# of it (a touch, not a wall)
+_ARBITER_YIELD_NEW = 1.0 - PHI_INV ** 2
+# rate at which the old snapshot itself drifts toward the present: the
+# old yields to the new by the complementary phi^-2 share, spread over
+# ~a task's worth of steps
+_ARBITER_YIELD_OLD = PHI_INV ** 2 * 1e-3
+
+
+def _arbiter_touch(fisher, model, alpha=None, beta=None):
+    """Directional 'gentle touch' between old and new knowledge.
+
+    Per parameter tensor, the gradient is split into the component that
+    collides with consolidated knowledge (descent that pushes the weights
+    further away from the task-A snapshot theta_A) and the component that
+    passes by untouched. Unlike EWC-style penalties (which fight the whole
+    displacement) or hard gradient projection (which zeroes the collision),
+    both sides give ground in golden-ratio proportion: the colliding part
+    of the new step is softened by up to phi^-1 but never zeroed, and
+    theta_A itself drifts phi^-2-gently toward the present weights.
+
+    When alpha/beta are given (the 'breath' variant), the proportions
+    breathe with the optimizer's live Continuum balance instead of being
+    fixed: the passive side (protection of the old) scales with beta
+    (depth of accumulated context) and the active side (the snapshot's
+    drift toward the present) scales with alpha (intensity of new action).
+    alpha=beta=None reproduces the static arbiter exactly.
+    """
+    protect = _ARBITER_YIELD_NEW if beta is None else _ARBITER_YIELD_NEW * 2.0 * beta
+    protect = min(protect, 0.9)  # a touch, never a wall
+    drift = _ARBITER_YIELD_OLD if alpha is None else _ARBITER_YIELD_OLD * 2.0 * alpha
+    for i, p in enumerate(model.parameters()):
+        key = f"p{i}"
+        if p.grad is None or key not in fisher.theta_A:
+            continue
+        f = fisher.fisher_norm.get(key, 0.0)
+        if f <= 0.0:
+            continue
+        theta_a = torch.from_numpy(fisher.theta_A[key]).to(p)
+        w = p.detach() - theta_a
+        w_norm = w.norm()
+        if w_norm < 1e-12:
+            continue
+        w_hat = w / w_norm
+        # descent moves along -grad, so the collision (descent increasing
+        # the distance from theta_A) is the grad component with proj < 0
+        proj = torch.sum(p.grad * w_hat)
+        if proj < 0:
+            p.grad.sub_(f * protect * proj * w_hat)
+        fisher.theta_A[key] += drift * (
+            p.detach().cpu().numpy() - fisher.theta_A[key])
 
 
 def _param_grads_numpy(model):
@@ -115,13 +236,33 @@ def _fisher_task_end(fisher, model, dl, criterion, device, max_batches=20):
                              for i, p in enumerate(model.parameters())})
 
 
-def load_split_cifar(data_dir: str, smoke: bool):
+class _HFCifarSplit(torch.utils.data.Dataset):
+    """CIFAR via the official uoft-cs HuggingFace mirrors -- fallback for
+    when cs.toronto.edu is unreachable (same images, same splits)."""
+
+    def __init__(self, name: str, split: str, transform):
+        from datasets import load_dataset as hf_load
+        self.ds = hf_load(f"uoft-cs/{name}", split=split)
+        self.label_key = "label" if name == "cifar10" else "fine_label"
+        self.transform = transform
+        self.targets = list(self.ds[self.label_key])
+
+    def __len__(self):
+        return len(self.ds)
+
+    def __getitem__(self, i):
+        ex = self.ds[i]
+        return self.transform(ex["img"]), ex[self.label_key]
+
+
+def load_split_cifar(data_dir: str, smoke: bool, dataset: str = "cifar10"):
     """Returns (train_subsets, test_subsets) — one per task."""
+    n_classes = 100 if dataset == "cifar100" else 10
     if smoke:
         g = torch.Generator().manual_seed(0)
         def synth(n):
             x = torch.randn(n, 3, 32, 32, generator=g)
-            y = torch.randint(0, 10, (n,), generator=g)
+            y = torch.randint(0, n_classes, (n,), generator=g)
             # plant a learnable signal: shift channel 0 by the class index
             x[:, 0] += y.float().view(-1, 1, 1) * 0.5
             return TensorDataset(x, y)
@@ -133,17 +274,27 @@ def load_split_cifar(data_dir: str, smoke: bool):
         import torchvision.transforms as T
         tf = T.Compose([T.ToTensor(),
                         T.Normalize((0.5, 0.5, 0.5), (0.25, 0.25, 0.25))])
-        full_train = torchvision.datasets.CIFAR10(
-            data_dir, train=True, download=True, transform=tf)
-        full_test = torchvision.datasets.CIFAR10(
-            data_dir, train=False, download=True, transform=tf)
+        cls = (torchvision.datasets.CIFAR10 if dataset == "cifar10"
+               else torchvision.datasets.CIFAR100)
+        try:
+            # download=False: reuse a local copy if present, but never hit
+            # cs.toronto.edu -- when it is up at all it serves at kB/s.
+            # uoft-cs/* on HuggingFace is the same official data (same
+            # images, same splits) on a fast CDN.
+            full_train = cls(data_dir, train=True, download=False, transform=tf)
+            full_test = cls(data_dir, train=False, download=False, transform=tf)
+        except RuntimeError:
+            print(f"no local {dataset} copy, loading from HuggingFace uoft-cs/{dataset}")
+            full_train = _HFCifarSplit(dataset, "train", tf)
+            full_test = _HFCifarSplit(dataset, "test", tf)
         train_targets = torch.tensor(full_train.targets)
         test_targets = torch.tensor(full_test.targets)
 
     train_subsets, test_subsets = [], []
-    for a, b in TASKS:
-        tr_idx = ((train_targets == a) | (train_targets == b)).nonzero().flatten()
-        te_idx = ((test_targets == a) | (test_targets == b)).nonzero().flatten()
+    for classes in TASKS:
+        cls_t = torch.tensor(classes)
+        tr_idx = torch.isin(train_targets, cls_t).nonzero().flatten()
+        te_idx = torch.isin(test_targets, cls_t).nonzero().flatten()
         train_subsets.append(Subset(full_train, tr_idx.tolist()))
         test_subsets.append(Subset(full_test, te_idx.tolist()))
     return train_subsets, test_subsets
@@ -160,16 +311,21 @@ def _accuracy(model, loader, device) -> float:
     return correct / total
 
 
-def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke):
+def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
+            dataset="cifar10"):
     torch.manual_seed(seed)
     np.random.seed(seed)
-    train_subsets, test_subsets = load_split_cifar(data_dir, smoke)
-    model = TinyCNN().to(device)
+    train_subsets, test_subsets = load_split_cifar(data_dir, smoke, dataset)
+    model = TinyCNN(100 if dataset == "cifar100" else 10).to(device)
     opt = make_variant(variant, model)
     criterion = nn.CrossEntropyLoss()
     test_loaders = [DataLoader(s, batch_size=512) for s in test_subsets]
 
-    fisher = FisherMemory() if variant == "daeg_fisher" else None
+    fisher = (FisherMemory()
+              if variant in ("daeg_fisher", "arbiter", "breath", "omnis")
+              else None)
+    sched = (HybridLRScheduler(opt, multipliers=ALCHEMY_LR)
+             if variant in ("alchemy", "omnis") else None)
 
     acc_after = []
     for t_idx, train_set in enumerate(train_subsets):
@@ -183,17 +339,26 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke):
                 loss = criterion(model(x), y)
                 loss.backward()
                 if fisher is not None and fisher.has_snapshot:
-                    # elastic pull toward previous-task weights, gradient-space
-                    for i, p in enumerate(model.parameters()):
-                        if p.grad is None:
-                            continue
-                        pen = fisher.get_penalty(
-                            f"p{i}", p.detach().cpu().numpy())
-                        p.grad.add_(torch.from_numpy(pen).to(p.grad))
+                    if variant == "arbiter":
+                        _arbiter_touch(fisher, model)
+                    elif variant in ("breath", "omnis"):
+                        _arbiter_touch(fisher, model,
+                                       alpha=opt.alpha, beta=opt.beta)
+                    else:
+                        # elastic pull toward previous-task weights,
+                        # gradient-space (daeg_fisher / EWC-style)
+                        for i, p in enumerate(model.parameters()):
+                            if p.grad is None:
+                                continue
+                            pen = fisher.get_penalty(
+                                f"p{i}", p.detach().cpu().numpy())
+                            p.grad.add_(torch.from_numpy(pen).to(p.grad))
                 if isinstance(opt, ResonantDAEG):
                     opt.step(x_current=x)
                 else:
                     opt.step()
+                if sched is not None:
+                    sched.step()
         if fisher is not None:
             _fisher_task_end(fisher, model, dl, criterion, device)
         acc = _accuracy(model, test_loaders[t_idx], device)
@@ -220,13 +385,22 @@ def _append(path, header, row):
         w.writerow(row)
 
 
-def _already_done(results_dir, variant, seed) -> bool:
-    path = os.path.join(results_dir, "continual_summary.csv")
+def _csv_suffix(dataset: str) -> str:
+    # cifar100 rows go to separate files so they can't collide with the
+    # pre---dataset-flag cifar10 CSVs (which lack the dataset column)
+    return "" if dataset == "cifar10" else f"_{dataset}"
+
+
+def _already_done(results_dir, dataset, variant, seed) -> bool:
+    path = os.path.join(
+        results_dir, f"continual_summary{_csv_suffix(dataset)}.csv")
     if not os.path.exists(path):
         return False
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
-            if r["variant"] == variant and int(r["seed"]) == seed:
+            # rows written before the --dataset flag existed are cifar10
+            if (r.get("dataset", "cifar10") == dataset
+                    and r["variant"] == variant and int(r["seed"]) == seed):
                 return True
     return False
 
@@ -239,10 +413,18 @@ def main():
                     default=[0, 1, 2, 3, 4])
     ap.add_argument("--epochs-per-task", type=int, default=5)
     ap.add_argument("--batch", type=int, default=128)
+    ap.add_argument("--dataset", choices=["cifar10", "cifar100"],
+                    default="cifar10",
+                    help="cifar10 = 5 tasks x 2 classes; cifar100 = "
+                         "10 tasks x 10 classes (harder, standard in the "
+                         "continual-learning literature)")
     ap.add_argument("--data-dir", default="./data")
     ap.add_argument("--results-dir", default="./results")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
+
+    global TASKS
+    TASKS = make_tasks(args.dataset)
 
     if args.smoke:
         args.seeds = args.seeds[:1]
@@ -255,27 +437,31 @@ def main():
     print(f"device={device}  results={os.path.abspath(args.results_dir)}",
           flush=True)
 
-    detail_csv = os.path.join(args.results_dir, "continual_tasks.csv")
-    summary_csv = os.path.join(args.results_dir, "continual_summary.csv")
+    sfx = _csv_suffix(args.dataset)
+    detail_csv = os.path.join(args.results_dir, f"continual_tasks{sfx}.csv")
+    summary_csv = os.path.join(args.results_dir, f"continual_summary{sfx}.csv")
 
     for variant in args.variants:
         for seed in args.seeds:
-            if _already_done(args.results_dir, variant, seed):
-                print(f"skip (done): {variant}/s{seed}", flush=True)
+            if _already_done(args.results_dir, args.dataset, variant, seed):
+                print(f"skip (done): {args.dataset}/{variant}/s{seed}",
+                      flush=True)
                 continue
-            print(f"run: {variant}/s{seed}", flush=True)
+            print(f"run: {args.dataset}/{variant}/s{seed}", flush=True)
             t0 = time.time()
             r = run_one(variant, seed, args.epochs_per_task, args.batch,
-                        args.data_dir, device, args.smoke)
+                        args.data_dir, device, args.smoke,
+                        dataset=args.dataset)
             for i in range(len(TASKS)):
                 _append(detail_csv,
-                        ["variant", "seed", "task", "acc_after", "acc_final"],
-                        [variant, seed, i,
+                        ["dataset", "variant", "seed", "task", "acc_after",
+                         "acc_final"],
+                        [args.dataset, variant, seed, i,
                          f"{r['acc_after'][i]:.5f}", f"{r['acc_final'][i]:.5f}"])
             _append(summary_csv,
-                    ["variant", "seed", "forgetting", "mean_final_acc",
-                     "total_sec"],
-                    [variant, seed, f"{r['forgetting']:.5f}",
+                    ["dataset", "variant", "seed", "forgetting",
+                     "mean_final_acc", "total_sec"],
+                    [args.dataset, variant, seed, f"{r['forgetting']:.5f}",
                      f"{r['mean_final_acc']:.5f}", f"{time.time() - t0:.0f}"])
             print(f"  -> forgetting={r['forgetting']:+.4f} "
                   f"mean_final_acc={r['mean_final_acc']:.4f}", flush=True)
