@@ -344,9 +344,14 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
                                _n_classes(dataset, smoke), seed)
     dataset_tag = dataset_tag or dataset
     model = model_fn().to(device)
+    # num_workers=0: multiprocessing workers loading Arrow-backed HF
+    # datasets crash unattended overnight runs on Colab (worker dies,
+    # DataLoader hangs on queue.get() until Colab force-restarts the
+    # runtime). Single-process loading is slower but never crashes --
+    # correct tradeoff for an unattended multi-hour run.
     train_dl = DataLoader(train, batch_size=batch, shuffle=True,
-                          num_workers=2, drop_last=True)
-    test_dl = DataLoader(test, batch_size=512, num_workers=2)
+                          num_workers=0, drop_last=True)
+    test_dl = DataLoader(test, batch_size=512, num_workers=0)
     total_steps = epochs * len(train_dl)
     opt, pure = make_optimizer(optimizer_name, model, total_steps)
     criterion = nn.CrossEntropyLoss()

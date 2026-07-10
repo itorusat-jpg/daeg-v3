@@ -359,8 +359,10 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
 
     acc_after = []
     for t_idx, train_set in enumerate(train_subsets):
+        # num_workers=0: see full_benchmark.py -- multiprocessing workers
+        # on Arrow-backed HF datasets crash unattended Colab runs
         dl = DataLoader(train_set, batch_size=batch, shuffle=True,
-                        num_workers=2, drop_last=True)
+                        num_workers=0, drop_last=True)
         model.train()
         for _ in range(epochs_per_task):
             for x, y in dl:
