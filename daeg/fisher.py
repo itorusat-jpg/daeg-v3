@@ -63,6 +63,10 @@ class FisherMemory:
 
         # Normalised Fisher (0–1 range) — computed in finalise()
         self.fisher_norm: dict[str, float] = {}
+        # v3: per-weight normalised Fisher map (same 0-1 range, elementwise).
+        # The scalar map paints old knowledge with one brush stroke per
+        # tensor; this keeps the full map for granular touch.
+        self.fisher_map: dict[str, "np.ndarray"] = {}
 
         # Task A weight snapshot θ_A
         self.theta_A: dict[str, np.ndarray] = {}
@@ -91,12 +95,18 @@ class FisherMemory:
         """
         if self._n_accum == 0:
             return
+        f_global_max = 0.0
         for key in self._accum:
             # Divide by count → expected squared gradient
             f_raw = self._accum[key] / self._n_accum
             # Reduce to scalar: L2 norm of Fisher vector (single value per param tensor)
             f_scalar = float(np.sqrt(np.mean(f_raw ** 2)))
             self.fisher_norm[key] = f_scalar
+            self.fisher_map[key] = f_raw
+            f_global_max = max(f_global_max, float(f_raw.max(initial=0.0)))
+        if f_global_max > 0.0:
+            for key in self.fisher_map:
+                self.fisher_map[key] = self.fisher_map[key] / f_global_max
 
         # Global normalisation to [0, 1] across all params
         if self.fisher_norm:

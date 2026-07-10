@@ -36,7 +36,13 @@ class DAEGState:
         self._dwell_count = 0          # steps spent in current_state
         self._pending_state = None     # state queued but not yet activated
 
-    def update_state_by_frequency(self, current_omega, resonance=None):
+        # v3: system age (total update calls) -- lets the detector tell a
+        # newborn's silence from a master's silence (both are low-frequency)
+        self._age = 0
+        self.mature_after = 3000       # steps after which low freq != INIT
+
+    def update_state_by_frequency(self, current_omega, resonance=None,
+                                  improving=None):
         """
         Determines state based on the closest reference frequency.
         R6: enforces minimum dwell-time of 2 steps before any state transition.
@@ -53,15 +59,44 @@ class DAEGState:
                 min_diff = diff
                 best_state = state
 
+        self._age += 1
+
+        # v3 master-split: late-training gradients go quiet (low frequency),
+        # which the old detector misread as INIT 41% of the time. A mature
+        # system's silence is not infancy: with held resonance it is trust
+        # in the flow (BALANCE); with lost resonance it is the master's
+        # pride -- "я всё знаю, зачем говорить" (restrained PRIDE, keep
+        # teaching the inner child).
+        if best_state == "INIT" and self._age > self.mature_after:
+            best_state = "BALANCE" if (resonance is None or
+                                       resonance >= 0.7) else "PRIDE"
+
         if resonance is not None:
             if resonance < 0.4:
+                # v3: CONF gets its missing shadow -- the smarter the
+                # model, the thinner its self-deception ("глупость на
+                # тонкости"); confidence without resonance is subtle FOOL
                 shadow = {"INIT": "CONF", "PRIDE": "OVER", "UNCERT": "FOOL",
-                          "LEARN": "CONF", "CURIOUS": "OVER",
+                          "LEARN": "CONF", "CURIOUS": "OVER", "CONF": "FOOL",
                           "BALANCE": "FOOL", "SURPRISE": "OVER"}
                 best_state = shadow.get(best_state, best_state)
             elif resonance < 0.7:
                 shift = {"BALANCE": "OVER", "INIT": "LEARN"}
                 best_state = shift.get(best_state, best_state)
+
+        # v3: UNCERT resolves through curiosity, not collapse -- self-distrust
+        # heals via small verifiable steps; FOOL must be EARNED by an actual
+        # metric collapse (improving is False), not by prolonged fog.
+        if (self.current_state == "UNCERT" and best_state == "FOOL"
+                and improving is not False):
+            best_state = "CURIOUS"
+
+        # v3: the infant's designed exit is curiosity (child explores) --
+        # a young system leaving INIT goes to CURIOUS unless it is headed
+        # into an alarm state.
+        if (self.current_state == "INIT" and self._age <= self.mature_after
+                and best_state not in ("INIT", "FOOL", "SURPRISE", "OVER")):
+            best_state = "CURIOUS"
 
         # R6: dwell-time enforcement
         if best_state != self.current_state:

@@ -127,7 +127,8 @@ def _goldbal_wrap(continuum):
 def make_variant(name: str, model: nn.Module):
     if name == "adam":
         return torch.optim.Adam(model.parameters(), lr=1e-3)
-    if name in ("daeg_full", "daeg_fisher", "arbiter", "breath", "alchemy"):
+    if name in ("daeg_full", "daeg_fisher", "arbiter", "breath", "alchemy",
+                "arbiter_pw"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
     if name == "goldbal":
         opt = AblatedDAEG(model.parameters(), lr=1e-3)
@@ -167,6 +168,30 @@ _ARBITER_YIELD_NEW = 1.0 - PHI_INV ** 2
 # old yields to the new by the complementary phi^-2 share, spread over
 # ~a task's worth of steps
 _ARBITER_YIELD_OLD = PHI_INV ** 2 * 1e-3
+
+
+def _arbiter_touch_pw(fisher, model):
+    """v3 granular touch: per-WEIGHT importance map instead of one scalar
+    per tensor. Each weight's colliding gradient component (sign moving it
+    away from its own theta_A entry) is softened by its own importance --
+    millions of brush strokes instead of a dozen."""
+    for i, p in enumerate(model.parameters()):
+        key = f"p{i}"
+        if p.grad is None or key not in fisher.theta_A:
+            continue
+        fmap = fisher.fisher_map.get(key)
+        if fmap is None:
+            continue
+        theta_a = torch.from_numpy(fisher.theta_A[key]).to(p)
+        f = torch.from_numpy(fmap).to(p).reshape(p.shape)
+        w = p.detach() - theta_a
+        # elementwise collision: gradient pushing this weight further from
+        # its snapshot value has opposite sign to w
+        collide = (p.grad * w) < 0
+        damp = f * _ARBITER_YIELD_NEW
+        p.grad = torch.where(collide, p.grad * (1.0 - damp), p.grad)
+        fisher.theta_A[key] += _ARBITER_YIELD_OLD * (
+            p.detach().cpu().numpy() - fisher.theta_A[key])
 
 
 def _arbiter_touch(fisher, model, alpha=None, beta=None):
@@ -322,7 +347,8 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     test_loaders = [DataLoader(s, batch_size=512) for s in test_subsets]
 
     fisher = (FisherMemory()
-              if variant in ("daeg_fisher", "arbiter", "breath", "omnis")
+              if variant in ("daeg_fisher", "arbiter", "breath", "omnis",
+                             "arbiter_pw")
               else None)
     sched = (HybridLRScheduler(opt, multipliers=ALCHEMY_LR)
              if variant in ("alchemy", "omnis") else None)
@@ -341,6 +367,8 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                 if fisher is not None and fisher.has_snapshot:
                     if variant == "arbiter":
                         _arbiter_touch(fisher, model)
+                    elif variant == "arbiter_pw":
+                        _arbiter_touch_pw(fisher, model)
                     elif variant in ("breath", "omnis"):
                         _arbiter_touch(fisher, model,
                                        alpha=opt.alpha, beta=opt.beta)

@@ -68,7 +68,7 @@ logger = logging.getLogger(__name__)
 # in HYBRID the *only* lever exposed to the Adam update is a damping factor.
 # BALANCE == 1.0 exactly (neutral state == unmodified Adam). FOOL is the floor.
 STATE_DAMPING = {
-    "INIT": 0.85,
+    "INIT": 0.93,     # v3: bold infant -- a system of structures fears nothing
     "LEARN": 0.95,
     "CONF": 0.97,
     "PRIDE": 0.90,     # confident overreach restrained, not amplified
@@ -77,7 +77,8 @@ STATE_DAMPING = {
     "FOOL": 0.15,      # maximum restraint
     "CURIOUS": 0.92,
     "SURPRISE": 0.55,
-    "BALANCE": 1.0,    # neutral: g_daeg == 1.0 => pure Adam
+    "BALANCE": 0.98,   # v3 membrane law: never a wall, never satsang --
+                       # even in trust-flow DAEG keeps a film of self-distinction
 }
 
 
@@ -166,6 +167,11 @@ class AdamWithDAEGModulation(Optimizer):
         self.current_state = self.state_manager.current_state
         self.grad_std = 0.0
         self.confidence = 1.0
+        # v3 fruit-gate signal: fast/slow EMA of grad norm; fast below slow
+        # means the run is improving ("смотри на плоды")
+        self._gn_fast: float | None = None
+        self._gn_slow: float | None = None
+        self.improving: bool = True
         self.g_daeg = 1.0  # neutral until the first step() runs
 
     # ── Phi-Pi engine: real-valued magnitude transform of a gradient tensor ────
@@ -202,6 +208,11 @@ class AdamWithDAEGModulation(Optimizer):
         DAEG can only ever restrain Adam's update, never amplify it.
         """
         state_damp = STATE_DAMPING.get(self.current_state, 1.0)
+        # v3 fruit-gate: OVER has a bright twin -- FLOW ("в потоке человек
+        # делает не понимая что, но правильно"). Same speed, right fruits:
+        # do not strangle it; clamp only when the fruits are rotting.
+        if self.current_state == "OVER" and self.improving:
+            state_damp = 0.90
         gamma_r = self._auto_rubber(total_norm)
 
         # self.continuum.alpha (active depth, in [0, 1]) is used directly as a
@@ -245,8 +256,14 @@ class AdamWithDAEGModulation(Optimizer):
         # Runs every step but is NOT returned/printed -- invisible by default.
         # Read it via TelemetryCallback, or pass debug=True for DEBUG-level logs.
         rhythm = (self._step_count % 100) / 100.0  # cyclic progress proxy
+        if self._gn_fast is None:
+            self._gn_fast = self._gn_slow = total_norm
+        self._gn_fast = 0.9 * self._gn_fast + 0.1 * total_norm
+        self._gn_slow = 0.99 * self._gn_slow + 0.01 * total_norm
+        self.improving = self._gn_fast <= self._gn_slow * 1.02
         dom_freq, resonance = self.oscillator.get_current_state(rhythm, total_norm)
-        self.state_manager.update_state_by_frequency(dom_freq, resonance)
+        self.state_manager.update_state_by_frequency(dom_freq, resonance,
+                                                     improving=self.improving)
         self.current_state = self.state_manager.current_state
 
         # ── 3. Continuum active/passive balance ─────────────────────────────────
@@ -385,15 +402,15 @@ def drop_in_replace(optimizer: torch.optim.Adam, debug: bool = False) -> AdamWit
 # ── Per-state LR multiplier table (PRIDE up, FOOL down, BALANCE neutral, …) ────
 # Mirrors DAEGState.get_state_multiplier() semantics.
 STATE_LR_MULTIPLIER = {
-    "INIT": 0.8,
+    "INIT": 1.0,       # v3: bold infant
     "LEARN": 1.2,
     "CONF": 1.1,
-    "PRIDE": 1.3,
+    "PRIDE": 0.9,      # v3: guard at the form's edge -- restrain, not amplify
     "OVER": 0.7,
     "UNCERT": 0.9,
     "FOOL": 0.5,
-    "CURIOUS": 1.4,
-    "SURPRISE": 1.5,
+    "CURIOUS": 1.2,    # v3: eager but not reckless
+    "SURPRISE": 0.6,   # v3: flooded channels -- hold, exit, learn afterward
     "BALANCE": 1.0,
 }
 
