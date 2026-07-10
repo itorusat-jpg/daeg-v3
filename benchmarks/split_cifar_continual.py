@@ -152,6 +152,10 @@ def make_variant(name: str, model: nn.Module):
         return opt
     if name == "resonant":
         return ResonantDAEG(model.parameters(), lr=1e-3)
+    if name == "preserve":
+        # the product checkbox: v2.2 freeze-toward-known behavior --
+        # near-zero forgetting is its PASS criterion, learning is not
+        return ResonantDAEG(model.parameters(), lr=1e-3, preserve=True)
     if name in ABLATION:
         return AblatedDAEG(model.parameters(), lr=1e-3,
                            disable=ABLATION[name])
