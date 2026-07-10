@@ -102,6 +102,9 @@ class _HFImageDataset(torch.utils.data.Dataset):
         self.img_key = img_key
         self.label_key = label_key
         self.transform = transform
+        # mutable label list -- lets corrupt_labels() flip labels on HF
+        # datasets exactly like it does on torchvision ones (.targets)
+        self.targets = list(self.ds[label_key])
 
     def __len__(self):
         return len(self.ds)
@@ -111,7 +114,7 @@ class _HFImageDataset(torch.utils.data.Dataset):
         img = ex[self.img_key]
         if img.mode != "RGB":  # tiny-imagenet has some grayscale images
             img = img.convert("RGB")
-        return self.transform(img), ex[self.label_key]
+        return self.transform(img), self.targets[i]
 
 
 def _HFCifar(name: str, split: str, transform):
