@@ -68,6 +68,11 @@ class ResonantDAEG(AdamWithDAEGModulation):
         Скорость EMA-обновления x_ref. 0 = заморожен, 1 = нет памяти (default 0.05).
     resonance_enabled : bool
         Если False — идентичен обычному DAEG HYBRID (default True).
+    preserve : bool
+        Режим максимального сохранения (поведение v2.2): резонансное ядро k
+        гасит сам шаг (w = w_before + k*delta) — почти нулевое забывание
+        ценой медленного обучения новому. Ниша: модели, где регресс на
+        старом недопустим. default False (v2.3: k — только телеметрия).
     debug : bool
         Логировать состояние каждый шаг (default False).
     use_meta_tuner : bool
@@ -85,6 +90,7 @@ class ResonantDAEG(AdamWithDAEGModulation):
         sigma: float = 1.0,
         alpha_ref: float = 0.05,
         resonance_enabled: bool = True,
+        preserve: bool = False,
         debug: bool = False,
         use_meta_tuner: bool = False,
     ):
@@ -100,6 +106,7 @@ class ResonantDAEG(AdamWithDAEGModulation):
         self._sigma            = sigma
         self._alpha_ref        = alpha_ref
         self._resonance_enabled = resonance_enabled
+        self.preserve           = preserve
 
         # Собственный объект памяти для резонансного ядра
         _mem_cfg = {
@@ -169,7 +176,22 @@ class ResonantDAEG(AdamWithDAEGModulation):
         # новому. Раньше: params_before + k*delta -- заморозка на новизне,
         # модель дрожаче обучающемуся из знакомого пространства; это была
         # "модель давления" (уместная для Fisher, не для резонанса).
-        super_loss = super().step(closure=None)
+        if self.preserve and k < 1.0:
+            # v2.2 preservation mode: freeze-toward-known -- keep weights
+            # before the step and let only k of the delta through
+            params_before = {}
+            for group in self.param_groups:
+                for p in group['params']:
+                    if p.grad is not None:
+                        params_before[p] = p.data.clone()
+            super_loss = super().step(closure=None)
+            for group in self.param_groups:
+                for p in group['params']:
+                    if p in params_before:
+                        delta = p.data - params_before[p]
+                        p.data = params_before[p] + k * delta
+        else:
+            super_loss = super().step(closure=None)
 
         # Обновляем телеметрию
         g_daeg = getattr(self, 'g_daeg', 1.0)

@@ -160,3 +160,35 @@ def test_resonant_pure_modulation_changes_grad():
 
     # При малой sigma и дальнем x_ref — g_mod должен быть меньше g_orig
     assert g_mod.norm() <= g_orig.norm() + 1e-5
+
+
+def test_preserve_mode_gates_the_step():
+    """preserve=True (v2.2 behavior): with a novel input (k<1) the applied
+    delta must be smaller than the free step; preserve=False leaves the
+    step ungated (k is telemetry only)."""
+    import torch
+    from daeg.resonant import ResonantDAEG
+
+    def one_step(preserve):
+        torch.manual_seed(0)
+        model = torch.nn.Linear(8, 4)
+        opt = ResonantDAEG(model.parameters(), lr=1e-2, preserve=preserve)
+        x_ref = torch.zeros(2, 8)
+        out0 = model(x_ref).sum()
+        opt.zero_grad()
+        out0.backward()
+        opt.step(x_current=x_ref)          # real step -> seeds x_ref memory
+        before = [p.detach().clone() for p in model.parameters()]
+        x_new = torch.full((2, 8), 5.0)     # far from x_ref -> k << 1
+        out = model(x_new).sum()
+        opt.zero_grad()
+        out.backward()
+        opt.step(x_current=x_new)
+        delta = sum(float((p.detach() - b).norm())
+                    for p, b in zip(model.parameters(), before))
+        return delta, opt.kernel_value
+
+    d_preserve, k1 = one_step(True)
+    d_free, k2 = one_step(False)
+    assert k1 == k2 and k1 < 1.0
+    assert d_preserve < d_free * 0.9  # preserved step is materially smaller

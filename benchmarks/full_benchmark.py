@@ -380,7 +380,7 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
             if sched is not None:
                 sched.step()
                 stage_counter[opt.current_state] += 1
-            losses.append(float(loss))
+            losses.append(float(loss.detach()))
 
         model.eval()
         correct = total = 0
