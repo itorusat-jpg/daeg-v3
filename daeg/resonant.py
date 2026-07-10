@@ -70,9 +70,14 @@ class ResonantDAEG(AdamWithDAEGModulation):
         Если False — идентичен обычному DAEG HYBRID (default True).
     preserve : bool
         Режим максимального сохранения (поведение v2.2): резонансное ядро k
-        гасит сам шаг (w = w_before + k*delta) — почти нулевое забывание
-        ценой медленного обучения новому. Ниша: модели, где регресс на
-        старом недопустим. default False (v2.3: k — только телеметрия).
+        гасит сам шаг (w = w_before + max(k, preserve_floor)*delta) —
+        околонулевое забывание ценой медленного обучения новому. Ниша:
+        модели, где регресс на старом недопустим. default False (v2.3:
+        k — только телеметрия).
+    preserve_floor : float
+        Минимальный множитель шага в режиме preserve (default 0.05).
+        Закон мембраны: k никогда не гасит шаг полностью, иначе смена
+        задачи с далёким входом (k->0) замораживает обучение навсегда.
     debug : bool
         Логировать состояние каждый шаг (default False).
     use_meta_tuner : bool
@@ -91,6 +96,7 @@ class ResonantDAEG(AdamWithDAEGModulation):
         alpha_ref: float = 0.05,
         resonance_enabled: bool = True,
         preserve: bool = False,
+        preserve_floor: float = 0.05,
         debug: bool = False,
         use_meta_tuner: bool = False,
     ):
@@ -107,6 +113,7 @@ class ResonantDAEG(AdamWithDAEGModulation):
         self._alpha_ref        = alpha_ref
         self._resonance_enabled = resonance_enabled
         self.preserve           = preserve
+        self._preserve_floor    = preserve_floor
 
         # Собственный объект памяти для резонансного ядра
         _mem_cfg = {
@@ -178,7 +185,16 @@ class ResonantDAEG(AdamWithDAEGModulation):
         # "модель давления" (уместная для Fisher, не для резонанса).
         if self.preserve and k < 1.0:
             # v2.2 preservation mode: freeze-toward-known -- keep weights
-            # before the step and let only k of the delta through
+            # before the step and let only k of the delta through.
+            # Membrane law (v3): never a wall. A raw-pixel Gaussian kernel
+            # collapses near 0 the instant a task switch changes the input
+            # distribution (a real domain shift, not noise), and with a
+            # slow-adapting reference (alpha_ref) it can STAY there --
+            # freezing the model on every subsequent task (observed: 0%
+            # accuracy on tasks 2-5 of a 5-task continual run). k is
+            # floored so even "maximum preservation" always lets a sliver
+            # of new learning through.
+            k_gated = max(k, self._preserve_floor)
             params_before = {}
             for group in self.param_groups:
                 for p in group['params']:
@@ -189,7 +205,7 @@ class ResonantDAEG(AdamWithDAEGModulation):
                 for p in group['params']:
                     if p in params_before:
                         delta = p.data - params_before[p]
-                        p.data = params_before[p] + k * delta
+                        p.data = params_before[p] + k_gated * delta
         else:
             super_loss = super().step(closure=None)
 
