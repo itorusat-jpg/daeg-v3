@@ -418,6 +418,8 @@ def main():
                     w.writeheader()
                     write_header = False
                 w.writerows(rows)
+                f.flush()
+                os.fsync(f.fileno())
             print(f"saved {variant}/{seed} -> {csv_path}", flush=True)
 
 

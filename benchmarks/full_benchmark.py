@@ -426,6 +426,10 @@ def _append(path, header, row):
         if new:
             w.writerow(header)
         w.writerow(row)
+        # force the row through Drive's FUSE buffer -- a dying Colab
+        # runtime must never cost a finished run
+        f.flush()
+        os.fsync(f.fileno())
 
 
 def _already_done(results_dir, dataset, optimizer, seed) -> bool:
