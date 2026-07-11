@@ -300,11 +300,16 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int):
         from daeg import AdamWithDAEGModulation
         return AdamWithDAEGModulation(params, lr=1e-3,
                                       use_meta_tuner=True), None
-    if name == "daeg_pure":
+    if name in ("daeg_pure", "daeg_pure_balance_flow"):
         from daeg import DAEGOptimizer, CONFIG_DEFAULT
         cfg = copy.deepcopy(CONFIG_DEFAULT)
         cfg["training"]["total_steps"] = total_steps
         modulator = DAEGOptimizer(cfg)
+        if name == "daeg_pure_balance_flow":
+            # v5 on PURE -- pure is the most BALANCE-dominant engine (~46% vs
+            # hybrid ~25%), so generative BALANCE (rest that reaches) has its
+            # strongest surface here.
+            modulator.state_manager.generative_balance = True
         sgd = torch.optim.SGD(params, lr=cfg["model_params"]["base_lr"],
                               momentum=cfg["model_params"]["mu"])
         return sgd, modulator
