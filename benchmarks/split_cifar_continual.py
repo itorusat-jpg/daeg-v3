@@ -47,6 +47,7 @@ import csv
 import os
 import sys
 import time
+from collections import Counter
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -369,6 +370,9 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     synaptic = ([SynapticConsolidator(p.shape, device=p.device)
                  for p in model.parameters()]
                 if variant == "synaptic" else None)
+    # v4 telemetry: watch which states actually live across task switches --
+    # LAZY (pride's shadow) and the curiosity<->surprise spiral live here.
+    stage_counter = Counter() if hasattr(opt, "current_state") else None
 
     acc_after = []
     for t_idx, train_set in enumerate(train_subsets):
@@ -416,12 +420,23 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                             c.capture(p)
                             if t_idx >= 1:   # protect once a past exists
                                 p.add_(c.pull(p))
+                if stage_counter is not None:
+                    stage_counter[opt.current_state] += 1
         if fisher is not None:
             _fisher_task_end(fisher, model, dl, criterion, device)
         acc = _accuracy(model, test_loaders[t_idx], device)
         acc_after.append(acc)
         print(f"  {variant}/s{seed} task {t_idx + 1}/{len(TASKS)} "
               f"learned: acc={acc:.4f}", flush=True)
+
+    if stage_counter is not None:
+        counts = ", ".join(f"{s}={n}" for s, n in stage_counter.most_common())
+        sm = getattr(opt, "state_manager", None)
+        lazy = stage_counter.get("LAZY", 0)
+        refine = getattr(sm, "refine_cycles", 0) if sm is not None else 0
+        print(f"  {variant}/s{seed} stage counts: {counts}", flush=True)
+        print(f"  {variant}/s{seed} v4: LAZY={lazy} refine_cycles={refine}",
+              flush=True)
 
     acc_final = [_accuracy(model, dl, device) for dl in test_loaders]
     drops = [a - f for a, f in zip(acc_after[:-1], acc_final[:-1])]

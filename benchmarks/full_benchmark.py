@@ -420,6 +420,13 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
         counts = ", ".join(f"{s}={n}" for s, n in stage_counter.most_common())
         print(f"  {dataset_tag}/{optimizer_name}/s{seed} "
               f"stage counts: {counts}", flush=True)
+        # v4: print LAZY (pride's shadow) and the curiosity<->surprise spiral
+        # count EXPLICITLY, even when zero, so we can see if they engaged.
+        sm = getattr(opt, "state_manager", None) or getattr(pure, "state_manager", None)
+        lazy = stage_counter.get("LAZY", 0)
+        refine = getattr(sm, "refine_cycles", 0) if sm is not None else 0
+        print(f"  {dataset_tag}/{optimizer_name}/s{seed} "
+              f"v4: LAZY={lazy} refine_cycles={refine}", flush=True)
 
     return {"final_acc": acc, "best_acc": best_acc}
 
