@@ -72,6 +72,7 @@ class SynapticConsolidator:
         tau0: float = 20.0,
         theta_tag: float = 1.5,
         pull_cap: float = 0.1,
+        device=None,
     ):
         self.k = k_anchors
         self.theta_tag = theta_tag
@@ -79,11 +80,12 @@ class SynapticConsolidator:
 
         # Скорости EMA якорей на золото-разнесённых временах τ_k = tau0·φ^k.
         self._alphas = [1.0 / (tau0 * PHI ** i) for i in range(k_anchors)]
-        # Быстрая EMA важности (метка).
-        self._tag = torch.zeros(shape)
+        # Быстрая EMA важности (метка). device передаётся, чтобы метка и маска
+        # жили на том же устройстве, что параметры (важно для GPU/Colab).
+        self._tag = torch.zeros(shape, device=device)
         # Банк якорей — заполняется лениво, когда узел впервые помечен.
         self._anchors: list[torch.Tensor] | None = None
-        self.consolidated = torch.zeros(shape, dtype=torch.bool)
+        self.consolidated = torch.zeros(shape, dtype=torch.bool, device=device)
 
     def observe(self, grad: torch.Tensor) -> None:
         """Обновить метку и (для помеченных узлов) банк якорей по градиенту."""

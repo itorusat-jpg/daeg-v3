@@ -26,6 +26,11 @@ Variants (chosen from the ablation study in continual_ablation.py):
                     optimizer's live Continuum alpha/beta balance
     alchemy         daeg_full + HybridLRScheduler with the alchemy-stage
                     lr table (Нигредо x10, Цитринитас x1, Рубедо x0.1)
+    synaptic        daeg_full + synaptic tag-and-capture consolidation:
+                    weights that repeatedly matter get tagged and grow a
+                    bank of redundant golden-timescale anchors; from task 2
+                    on, a capped pull holds them against forgetting (memory
+                    by redundancy, never a freeze)
 
 Incremental & resumable like full_benchmark.py: one row per finished
 (variant, seed) in continual_summary.csv; already-done pairs are skipped.
@@ -56,6 +61,7 @@ from continual_ablation import AblatedDAEG  # noqa: E402  (shared subclass)
 from daeg.fisher import FisherMemory  # noqa: E402
 from daeg.hybrid import HybridLRScheduler  # noqa: E402
 from daeg.resonant import ResonantDAEG  # noqa: E402
+from daeg.synaptic import SynapticConsolidator  # noqa: E402
 
 # Alchemy stage -> lr scaling (from the corpus doc "Интеграции систем",
 # Алхимия x DAEG, table 4.7: Нигредо lr_max=0.1, Цитринитас lr_mid=0.01,
@@ -128,7 +134,7 @@ def make_variant(name: str, model: nn.Module):
     if name == "adam":
         return torch.optim.Adam(model.parameters(), lr=1e-3)
     if name in ("daeg_full", "daeg_fisher", "arbiter", "breath", "alchemy",
-                "arbiter_pw"):
+                "arbiter_pw", "synaptic"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
     if name == "goldbal":
         opt = AblatedDAEG(model.parameters(), lr=1e-3)
@@ -356,6 +362,13 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
               else None)
     sched = (HybridLRScheduler(opt, multipliers=ALCHEMY_LR)
              if variant in ("alchemy", "omnis") else None)
+    # synaptic tag-and-capture consolidation: one consolidator per tensor.
+    # observe/capture build tags+anchors on the weights that repeatedly
+    # matter; from the 2nd task on, pull holds those weights against
+    # forgetting -- redundancy, not a Fisher freeze.
+    synaptic = ([SynapticConsolidator(p.shape, device=p.device)
+                 for p in model.parameters()]
+                if variant == "synaptic" else None)
 
     acc_after = []
     for t_idx, train_set in enumerate(train_subsets):
@@ -387,12 +400,22 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                             pen = fisher.get_penalty(
                                 f"p{i}", p.detach().cpu().numpy())
                             p.grad.add_(torch.from_numpy(pen).to(p.grad))
+                if synaptic is not None:
+                    for c, p in zip(synaptic, model.parameters()):
+                        if p.grad is not None:
+                            c.observe(p.grad)
                 if isinstance(opt, ResonantDAEG):
                     opt.step(x_current=x)
                 else:
                     opt.step()
                 if sched is not None:
                     sched.step()
+                if synaptic is not None:
+                    with torch.no_grad():
+                        for c, p in zip(synaptic, model.parameters()):
+                            c.capture(p)
+                            if t_idx >= 1:   # protect once a past exists
+                                p.add_(c.pull(p))
         if fisher is not None:
             _fisher_task_end(fisher, model, dl, criterion, device)
         acc = _accuracy(model, test_loaders[t_idx], device)
