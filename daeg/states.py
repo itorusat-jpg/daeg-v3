@@ -149,16 +149,34 @@ class DAEGState:
                 and resonance >= 0.85 and improving is not False):
             best_state = "CONF"
 
+        # v4 (refined 2026-07-11): CONF is a flash, not a resting place. From
+        # CONF the psyche returns to CURIOUS to re-check the find ("курьёз на
+        # правильно ли это" = confirmation) with minimal delay; a re-confirmed
+        # find re-enters CONF next step. Certainty is never held unearned, and
+        # BALANCE (rest) is reserved for genuine task completion -- not the
+        # mid-task calm that a find produces.
+        if (self.current_state == "CONF" and improving is not False
+                and best_state in ("CONF", "BALANCE")):
+            best_state = "CURIOUS"
+
         # count a completed refinement pass only on the real committed return
         _prev_state = self.current_state
 
-        # R6: dwell-time enforcement
+        # R6: dwell-time enforcement, with the v4 REFLEX exception. Two arcs
+        # are reflexes, not deliberations, and must fire in a single step (a
+        # "миг", Kirill 2026-07-11): SURPRISE->CURIOUS (surprise must not
+        # linger -- instantly births interest) and LAZY->CURIOUS (laziness is
+        # a stretched-out surprise; eject it at once). Everything else keeps
+        # the 2-step anti-thrash dwell.
+        reflex = (best_state == "CURIOUS"
+                  and self.current_state in ("SURPRISE", "LAZY"))
+        threshold = 1 if reflex else self._dwell_min
         if best_state != self.current_state:
             # New state requested — queue it and increment dwell in current
             self._pending_state = best_state
             self._dwell_count += 1
-            if self._dwell_count >= self._dwell_min:
-                # Dwell satisfied — commit the transition
+            if self._dwell_count >= threshold:
+                # Dwell (or reflex) satisfied — commit the transition
                 self.current_state = self._pending_state
                 self._pending_state = None
                 self._dwell_count = 0
@@ -172,6 +190,15 @@ class DAEGState:
             self.refine_cycles += 1
 
         return self.current_state
+
+    def notify_new_task(self):
+        """External task-boundary signal (Kirill 2026-07-11: "как только
+        новая задача сразу курьёз"). A new task snaps the psyche straight to
+        CURIOUS, leaving any restful BALANCE behind -- BALANCE is earned by
+        genuine task completion, never carried into the next hunt."""
+        self.current_state = "CURIOUS"
+        self._pending_state = None
+        self._dwell_count = 0
 
     def get_state_multiplier(self):
         """

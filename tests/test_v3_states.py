@@ -86,9 +86,10 @@ def test_over_fruit_gate():
 
 def test_laziness_is_prides_shadow_when_still_gaining():
     # master's pride while STILL improving is the coasting trap -> LAZY
+    # (two steps to commit; a third would instantly eject it back to action)
     sm = DAEGState()
     sm._age = 5000
-    for _ in range(3):
+    for _ in range(2):
         s = sm.update_state_by_frequency(0.056, resonance=0.5, improving=True)
     assert s == "LAZY"
 
@@ -103,11 +104,11 @@ def test_no_laziness_when_losing_ground():
 
 
 def test_laziness_does_not_linger_it_acts():
-    # once lazy, an invitation to settle back is redirected into action
+    # once lazy, act -- eject to the hunt and stay there (no settling back)
     sm = DAEGState()
     sm.current_state = "LAZY"
     for _ in range(3):
-        s = sm.update_state_by_frequency(0.944, resonance=0.9, improving=True)
+        s = sm.update_state_by_frequency(0.722, resonance=0.6, improving=True)
     assert s == "CURIOUS"  # act now, surpass yourself -- don't defer
 
 
@@ -125,7 +126,7 @@ def test_surprise_returns_to_curiosity_to_refine():
     sm = DAEGState()
     sm.current_state = "SURPRISE"
     for _ in range(3):
-        s = sm.update_state_by_frequency(0.944, resonance=0.9, improving=True)
+        s = sm.update_state_by_frequency(0.722, resonance=0.6, improving=True)
     assert s == "CURIOUS"          # returns to the hunt, not to BALANCE
     assert sm.refine_cycles >= 1   # one localise-truth-better pass counted
 
@@ -140,13 +141,38 @@ def test_surprise_collapse_is_not_forced_into_curiosity():
     assert sm.refine_cycles == 0
 
 
-def test_surprise_instantly_births_curiosity():
-    # surprise births interest immediately -- even a would-be LEARN goes curious
+def test_surprise_is_an_instant_mig():
+    # surprise must not linger: ONE step is enough to birth curiosity
     sm = DAEGState()
     sm.current_state = "SURPRISE"
-    for _ in range(3):
-        s = sm.update_state_by_frequency(0.167, resonance=0.5, improving=True)
-    assert s == "CURIOUS"
+    s = sm.update_state_by_frequency(0.722, resonance=0.5, improving=True)
+    assert s == "CURIOUS"          # committed in a single call (a "миг")
+    assert sm.refine_cycles == 1
+
+
+def test_lazy_is_ejected_in_an_instant():
+    # laziness is a stretched-out surprise -- eject it at once, no dwell wait
+    sm = DAEGState()
+    sm.current_state = "LAZY"
+    s = sm.update_state_by_frequency(0.944, resonance=0.9, improving=True)
+    assert s == "CURIOUS"          # single-step ejection to action
+
+
+def test_new_task_snaps_to_curiosity():
+    # a new task starts the hunt at once -- BALANCE is left behind
+    sm = DAEGState()
+    sm.current_state = "BALANCE"
+    sm.notify_new_task()
+    assert sm.current_state == "CURIOUS"
+
+
+def test_confirmation_does_not_linger_in_conf():
+    # CONF is a flash: it returns to CURIOUS to re-check, never rests there
+    sm = DAEGState()
+    sm.current_state = "CONF"
+    for _ in range(2):
+        s = sm.update_state_by_frequency(0.944, resonance=0.9, improving=True)
+    assert s == "CURIOUS"          # confirmation loop, not settled certainty
 
 
 def test_curiosity_that_finds_flashes_confirmation():

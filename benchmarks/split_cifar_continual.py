@@ -376,6 +376,11 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
 
     acc_after = []
     for t_idx, train_set in enumerate(train_subsets):
+        # v4: a new task snaps the psyche to CURIOUS (Kirill: "новая задача
+        # сразу курьёз"); BALANCE is left behind for genuine completion.
+        _sm = getattr(opt, "state_manager", None)
+        if _sm is not None and hasattr(_sm, "notify_new_task"):
+            _sm.notify_new_task()
         # num_workers=0: see full_benchmark.py -- multiprocessing workers
         # on Arrow-backed HF datasets crash unattended Colab runs
         dl = DataLoader(train_set, batch_size=batch, shuffle=True,
