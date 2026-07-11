@@ -390,6 +390,9 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
         model.train()
         t0 = time.time()
         losses = []
+        # per-epoch psyche telemetry: reveals phase transitions (e.g. a sudden
+        # loss drop the epoch the psyche consolidates into BALANCE/trust-flow)
+        epoch_states = Counter() if stage_counter is not None else None
         for x, y in train_dl:
             x, y = x.to(device), y.to(device)
             step += 1
@@ -411,6 +414,7 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
                 state = (opt.current_state if hasattr(opt, "current_state")
                          else pure.state_manager.current_state)
                 stage_counter[state] += 1
+                epoch_states[state] += 1
             losses.append(float(loss.detach()))
 
         model.eval()
@@ -422,12 +426,18 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
                 total += len(y)
         acc = correct / total
         best_acc = max(best_acc, acc)
+        if epoch_states:
+            dom_state = epoch_states.most_common(1)[0][0]
+            balance_frac = epoch_states.get("BALANCE", 0) / max(
+                sum(epoch_states.values()), 1)
+        else:
+            dom_state, balance_frac = "", 0.0
         _append(epochs_csv,
                 ["dataset", "optimizer", "seed", "epoch", "train_loss",
-                 "test_acc", "sec"],
+                 "test_acc", "sec", "dom_state", "balance_frac"],
                 [dataset_tag, optimizer_name, seed, epoch,
                  f"{np.mean(losses):.5f}", f"{acc:.5f}",
-                 f"{time.time() - t0:.1f}"])
+                 f"{time.time() - t0:.1f}", dom_state, f"{balance_frac:.3f}"])
         print(f"  {dataset_tag}/{optimizer_name}/s{seed} "
               f"epoch {epoch}/{epochs}: loss={np.mean(losses):.4f} "
               f"acc={acc:.4f}", flush=True)
