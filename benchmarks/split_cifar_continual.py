@@ -144,6 +144,13 @@ def make_variant(name: str, model: nn.Module):
         opt = AblatedDAEG(model.parameters(), lr=1e-3)
         opt.state_manager.generative_balance = True
         return opt
+    if name in ("fool_reset", "synaptic_fool"):
+        # v5 (opt-in): FOOL as a short warm-restart (time-box + rebound to
+        # growth). synaptic_fool also runs synaptic consolidation (wired in
+        # run_one) -- the partnership: collapse is safe because anchors hold.
+        opt = AblatedDAEG(model.parameters(), lr=1e-3)
+        opt.state_manager.fool_reset = True
+        return opt
     if name == "goldbal":
         opt = AblatedDAEG(model.parameters(), lr=1e-3)
         _goldbal_wrap(opt.continuum)
@@ -376,7 +383,7 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     # forgetting -- redundancy, not a Fisher freeze.
     synaptic = ([SynapticConsolidator(p.shape, device=p.device)
                  for p in model.parameters()]
-                if variant == "synaptic" else None)
+                if variant in ("synaptic", "synaptic_fool") else None)
     # v4 telemetry: watch which states actually live across task switches --
     # LAZY (pride's shadow) and the curiosity<->surprise spiral live here.
     stage_counter = Counter() if hasattr(opt, "current_state") else None

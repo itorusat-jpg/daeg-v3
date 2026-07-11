@@ -207,6 +207,31 @@ def test_generative_balance_just_rests_when_no_growth():
     assert s == "BALANCE"
 
 
+# ── v5 (opt-in): fool_reset -- FOOL as a warm restart (Kirill 2026-07-11) ────
+
+def test_fool_reset_is_off_by_default():
+    # default: an earned collapse stays in FOOL, exactly as validated in v4
+    sm = DAEGState()
+    assert sm.fool_reset is False
+    sm.current_state = "FOOL"
+    for _ in range(10):
+        s = sm.update_state_by_frequency(0.611, resonance=0.2, improving=False)
+    assert s == "FOOL"             # no time-box, no rebound when flag off
+
+
+def test_fool_reset_timeboxes_and_rebounds_when_on():
+    # a machine's collapse must not drag: FOOL is short, then rebounds to
+    # growth (CURIOUS) -- and it never lasts more than fool_max_dwell steps
+    sm = DAEGState(fool_reset=True)
+    sm.current_state = "FOOL"
+    states = [
+        sm.update_state_by_frequency(0.611, resonance=0.2, improving=False)
+        for _ in range(6)]
+    assert "CURIOUS" in states     # short collapse -> instant rebound to growth
+    # and it rebounded within the time-box (by step fool_max_dwell)
+    assert states[sm.fool_max_dwell - 1] == "CURIOUS"
+
+
 def test_curiosity_that_finds_flashes_confirmation():
     # a strong resonance match turns the hunt into a brief CONF confirmation
     sm = DAEGState()

@@ -25,7 +25,7 @@ class DAEGState:
     }
 
     def __init__(self, theta_pride=0.8, theta_fool=0.3, epsilon_loss=0.01,
-                 generative_balance=False):
+                 generative_balance=False, fool_reset=False):
         self.theta_pride = theta_pride
         self.theta_fool = theta_fool
         self.epsilon_loss = epsilon_loss
@@ -36,6 +36,12 @@ class DAEGState:
         self.generative_balance = generative_balance
         self._balance_dwell = 0
         self.balance_scan_every = 8    # cadence of the light-curious probe
+
+        # v5 (opt-in, default OFF): fool_reset = FOOL as a SHORT collapse that
+        # rebounds to growth (a warm restart). See update_state_by_frequency.
+        self.fool_reset = fool_reset
+        self._fool_dwell = 0
+        self.fool_max_dwell = 3        # max steps FOOL may last before rebound
 
         # R6: State dwell-time scheduling.
         # Prevents rapid INIT ↔ UNCERT oscillation in final training epochs
@@ -183,17 +189,37 @@ class DAEGState:
         elif self.generative_balance and best_state != "BALANCE":
             self._balance_dwell = 0
 
+        # v5 fool_reset (opt-in, Kirill 2026-07-11): FOOL is a SHORT collapse,
+        # not a pit. A machine is not biology -- degradation must not drag. So
+        # time-box FOOL and rebound STRAIGHT to growth (CURIOUS): a warm
+        # restart of the psyche (full circle: collapse -> instant regrowth).
+        # Safe because synaptic anchors hold the important knowledge to spring
+        # back to -- FOOL and synaptic are partners. OFF by default; the
+        # validated v4 flow is untouched.
+        _fool_rebound = False
+        if self.fool_reset and self.current_state == "FOOL":
+            self._fool_dwell += 1
+            if self._fool_dwell >= self.fool_max_dwell:
+                best_state = "CURIOUS"       # instant rebound to growth
+                self._fool_dwell = 0
+                _fool_rebound = True
+        elif self.current_state != "FOOL":
+            self._fool_dwell = 0
+
         # count a completed refinement pass only on the real committed return
         _prev_state = self.current_state
 
-        # R6: dwell-time enforcement, with the v4 REFLEX exception. Two arcs
-        # are reflexes, not deliberations, and must fire in a single step (a
-        # "миг", Kirill 2026-07-11): SURPRISE->CURIOUS (surprise must not
-        # linger -- instantly births interest) and LAZY->CURIOUS (laziness is
-        # a stretched-out surprise; eject it at once). Everything else keeps
-        # the 2-step anti-thrash dwell.
-        reflex = (best_state == "CURIOUS"
-                  and self.current_state in ("SURPRISE", "LAZY"))
+        # R6: dwell-time enforcement, with the v4/v5 REFLEX exceptions. Some
+        # arcs are reflexes, not deliberations, and must fire in a single step
+        # (a "миг", Kirill 2026-07-11): SURPRISE->CURIOUS (surprise must not
+        # linger -- instantly births interest), LAZY->CURIOUS (laziness is a
+        # stretched-out surprise; eject at once), and the fool_reset rebound
+        # (collapse -> instant regrowth). Everything else keeps the 2-step
+        # anti-thrash dwell.
+        reflex = (
+            _fool_rebound
+            or (best_state == "CURIOUS"
+                and self.current_state in ("SURPRISE", "LAZY")))
         threshold = 1 if reflex else self._dwell_min
         if best_state != self.current_state:
             # New state requested — queue it and increment dwell in current
