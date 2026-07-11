@@ -130,16 +130,24 @@ class DAEGState:
                 and best_state in ("LAZY", "PRIDE", "BALANCE", "CONF")):
             best_state = "CURIOUS"
 
-        # v4: the curiosity<->surprise refinement spiral (Kirill 2026-07-11).
-        # CURIOUS hunts for truth/precision; a find floods the channel ->
-        # SURPRISE (the encounter, driven by the oscillator's spike). Once the
-        # flood resolves the system must return to CURIOUS to hunt EVEN MORE
-        # precisely -- NOT settle. Each pass localises truth better (a
-        # convergent spiral). Here we make the RETURN deliberate so the loop
-        # does not die into a premature BALANCE while there is still signal.
+        # v4: the curiosity<->surprise refinement spiral (Kirill 2026-07-11,
+        # refined same day). Surprise must INSTANTLY birth interest --
+        # "удивление мгновенно порождает курьёз": once the flood is not
+        # worsening, ANY non-alarm exit from SURPRISE becomes CURIOUS (not
+        # settle, not rote). The loop hunts precision until the next surprise.
         if (self.current_state == "SURPRISE" and improving is not False
-                and best_state in ("SURPRISE", "BALANCE", "CONF")):
+                and best_state not in ("OVER", "FOOL", "SURPRISE")):
             best_state = "CURIOUS"
+
+        # v4: curiosity that FINDS what it sought -- a strong resonance match
+        # -- flashes into brief CONFIRMATION (CONF): certainty held only until
+        # the next surprise ("как курьёз находит нужное -> в уверенность до
+        # встречи с сюрпризом"). CONF stays rare (high bar) and then relaxes
+        # to BALANCE (trust) until a new task; a false match falls to its
+        # shadow FOOL via the low-resonance map above.
+        if (self.current_state == "CURIOUS" and resonance is not None
+                and resonance >= 0.85 and improving is not False):
+            best_state = "CONF"
 
         # count a completed refinement pass only on the real committed return
         _prev_state = self.current_state

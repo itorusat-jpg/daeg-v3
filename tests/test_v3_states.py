@@ -138,3 +138,21 @@ def test_surprise_collapse_is_not_forced_into_curiosity():
         s = sm.update_state_by_frequency(0.944, resonance=0.9, improving=False)
     assert s == "BALANCE"          # no forced CURIOUS when not improving
     assert sm.refine_cycles == 0
+
+
+def test_surprise_instantly_births_curiosity():
+    # surprise births interest immediately -- even a would-be LEARN goes curious
+    sm = DAEGState()
+    sm.current_state = "SURPRISE"
+    for _ in range(3):
+        s = sm.update_state_by_frequency(0.167, resonance=0.5, improving=True)
+    assert s == "CURIOUS"
+
+
+def test_curiosity_that_finds_flashes_confirmation():
+    # a strong resonance match turns the hunt into a brief CONF confirmation
+    sm = DAEGState()
+    sm.current_state = "CURIOUS"
+    for _ in range(3):
+        s = sm.update_state_by_frequency(0.722, resonance=0.95, improving=True)
+    assert s == "CONF"
