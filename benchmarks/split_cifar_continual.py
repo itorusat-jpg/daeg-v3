@@ -63,6 +63,8 @@ from daeg.fisher import FisherMemory  # noqa: E402
 from daeg.hybrid import HybridLRScheduler  # noqa: E402
 from daeg.resonant import ResonantDAEG  # noqa: E402
 from daeg.synaptic import SynapticConsolidator  # noqa: E402
+from daeg.modulated import DAEGModulated  # noqa: E402
+from full_benchmark import Lion, Muon  # noqa: E402  (shared modern baselines)
 
 # Alchemy stage -> lr scaling (from the corpus doc "Интеграции систем",
 # Алхимия x DAEG, table 4.7: Нигредо lr_max=0.1, Цитринитас lr_mid=0.01,
@@ -134,6 +136,22 @@ def _goldbal_wrap(continuum):
 def make_variant(name: str, model: nn.Module):
     if name == "adam":
         return torch.optim.Adam(model.parameters(), lr=1e-3)
+    if name == "adamw":
+        return torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-2)
+    if name == "lion":
+        return Lion(model.parameters(), lr=1e-4, weight_decay=1e-2)
+    if name == "muon":
+        return Muon(model.parameters(), muon_lr=0.02)
+    if name in ("daeg_adamw", "daeg_lion", "daeg_muon"):
+        # DAEG modulation LAYER over a modern optimizer, on the continual
+        # profile: does the gate cut forgetting for Lion/Muon/AdamW too?
+        if name == "daeg_adamw":
+            base = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-2)
+        elif name == "daeg_lion":
+            base = Lion(model.parameters(), lr=1e-4, weight_decay=1e-2)
+        else:
+            base = Muon(model.parameters(), muon_lr=0.02)
+        return DAEGModulated(base)
     if name in ("daeg_full", "daeg_fisher", "arbiter", "breath", "alchemy",
                 "arbiter_pw", "synaptic"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
