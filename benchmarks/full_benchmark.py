@@ -282,6 +282,18 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int):
         from daeg import AdamWithDAEGModulation
         return AdamWithDAEGModulation(params, lr=1e-3,
                                       use_meta_tuner=False), None
+    if name in ("daeg_balance_flow", "daeg_fool_reset"):
+        # v5 (opt-in) on the HYBRID engine, tested on their NATIVE profile:
+        # long single-task training (BALANCE-dominant, plateaus where a warm
+        # restart matters). generative BALANCE = rest that reaches;
+        # fool_reset = FOOL as a short warm-restart with instant rebound.
+        from daeg import AdamWithDAEGModulation
+        opt = AdamWithDAEGModulation(params, lr=1e-3, use_meta_tuner=False)
+        if name == "daeg_balance_flow":
+            opt.state_manager.generative_balance = True
+        else:
+            opt.state_manager.fool_reset = True
+        return opt, None
     if name == "daeg_hybrid_tuner":
         # meta-tuner ON: its designed scenario is noisy data — benchmark it
         # there (--label-noise), not as a default
