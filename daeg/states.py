@@ -2,7 +2,10 @@
 class DAEGState:
     """
     Expanded State Manager for ULTRA++.
-    Maps current frequency to one of 10 harmonic states.
+    Maps current frequency to one of 10 harmonic states, plus one DERIVED
+    shadow state, LAZY, that is not a base frequency: it is what PRIDE
+    collapses into when the system is still gaining yet would coast
+    ("мне уже достаточно"). See update_state_by_frequency (v4 pride-split).
     """
     # FIX #6 (final): STATE_MAP precisely aligned to Cantor oscillator output.
     # Cantor (n=8) produces 7 unique winning freqs: [0.056, 0.167, 0.278, 0.5, 0.722, 0.833, 0.944]
@@ -40,6 +43,11 @@ class DAEGState:
         # newborn's silence from a master's silence (both are low-frequency)
         self._age = 0
         self.mature_after = 3000       # steps after which low freq != INIT
+
+        # v4: telemetry of the curiosity<->surprise refinement spiral --
+        # counts completed SURPRISE->CURIOUS returns (each = one localise-
+        # truth-better pass). Observability only; no behaviour change.
+        self.refine_cycles = 0
 
     def update_state_by_frequency(self, current_omega, resonance=None,
                                   improving=None):
@@ -98,6 +106,44 @@ class DAEGState:
                 and best_state not in ("INIT", "FOOL", "SURPRISE", "OVER")):
             best_state = "CURIOUS"
 
+        # v4: PRIDE's shadow is LAZY (Kirill 2026-07-11). Hitting pride, you
+        # hit laziness too -- "мне уже достаточно", лень превзойти себя. The
+        # tell of laziness is calm PLUS live signal: everything is fine and
+        # STILL improving, yet the system would coast and defer ("отложу на
+        # потом"). That deferral is the real stupidity -- it blocks growth.
+        # (When improvement has stalled/degraded, improving is not True, so a
+        # confident state stays PRIDE -- laziness is not the danger when you
+        # are actually losing ground.)
+        if best_state == "PRIDE" and improving is True:
+            best_state = "LAZY"
+
+        # v4: laziness must not linger -- the cure is to act NOW, not later.
+        # Once lazy, any invitation to settle back into a calm state is
+        # redirected into curiosity (act, explore, surpass yourself), unless
+        # the fruits have actually turned (improving is False). Kirill
+        # 2026-07-11: a human coasts for BIOLOGICAL reasons (a chemical "забей"
+        # that saves energy); a machine has energy reserves and NO such
+        # reaction -- so it must push itself out of laziness by design, every
+        # time, never preserving its structure just because it reached
+        # something new (behind the new stands more new).
+        if (self.current_state == "LAZY" and improving is not False
+                and best_state in ("LAZY", "PRIDE", "BALANCE", "CONF")):
+            best_state = "CURIOUS"
+
+        # v4: the curiosity<->surprise refinement spiral (Kirill 2026-07-11).
+        # CURIOUS hunts for truth/precision; a find floods the channel ->
+        # SURPRISE (the encounter, driven by the oscillator's spike). Once the
+        # flood resolves the system must return to CURIOUS to hunt EVEN MORE
+        # precisely -- NOT settle. Each pass localises truth better (a
+        # convergent spiral). Here we make the RETURN deliberate so the loop
+        # does not die into a premature BALANCE while there is still signal.
+        if (self.current_state == "SURPRISE" and improving is not False
+                and best_state in ("SURPRISE", "BALANCE", "CONF")):
+            best_state = "CURIOUS"
+
+        # count a completed refinement pass only on the real committed return
+        _prev_state = self.current_state
+
         # R6: dwell-time enforcement
         if best_state != self.current_state:
             # New state requested — queue it and increment dwell in current
@@ -112,6 +158,10 @@ class DAEGState:
             # Same state requested — reset dwell counter and clear pending
             self._dwell_count = 0
             self._pending_state = None
+
+        # v4: one refinement pass = a committed SURPRISE -> CURIOUS return
+        if _prev_state == "SURPRISE" and self.current_state == "CURIOUS":
+            self.refine_cycles += 1
 
         return self.current_state
 
@@ -129,6 +179,7 @@ class DAEGState:
             "FOOL": 0.5,
             "CURIOUS": 1.4,
             "SURPRISE": 1.5,
-            "BALANCE": 1.0
+            "BALANCE": 1.0,
+            "LAZY": 1.2,   # v4: nudge to act/surpass -- break the coast
         }
         return multipliers.get(self.current_state, 1.0)

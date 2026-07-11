@@ -80,3 +80,61 @@ def test_over_fruit_gate():
     opt.improving = False
     g_clamp = opt._compute_g_daeg(total_norm=1.0)
     assert g_flow > g_clamp  # flow is let through, decay is clamped
+
+
+# ── v4: LAZY, the shadow of PRIDE (Kirill 2026-07-11) ───────────────────────
+
+def test_laziness_is_prides_shadow_when_still_gaining():
+    # master's pride while STILL improving is the coasting trap -> LAZY
+    sm = DAEGState()
+    sm._age = 5000
+    for _ in range(3):
+        s = sm.update_state_by_frequency(0.056, resonance=0.5, improving=True)
+    assert s == "LAZY"
+
+
+def test_no_laziness_when_losing_ground():
+    # confident but no longer improving: laziness is not the danger -> PRIDE
+    sm = DAEGState()
+    sm._age = 5000
+    for _ in range(3):
+        s = sm.update_state_by_frequency(0.056, resonance=0.5, improving=False)
+    assert s == "PRIDE"
+
+
+def test_laziness_does_not_linger_it_acts():
+    # once lazy, an invitation to settle back is redirected into action
+    sm = DAEGState()
+    sm.current_state = "LAZY"
+    for _ in range(3):
+        s = sm.update_state_by_frequency(0.944, resonance=0.9, improving=True)
+    assert s == "CURIOUS"  # act now, surpass yourself -- don't defer
+
+
+def test_lazy_tables_present_and_anti_coast():
+    # membrane law still holds; LAZY keeps the step alive and nudges action
+    assert 0.0 < STATE_DAMPING["LAZY"] < 1.0
+    assert STATE_DAMPING["LAZY"] >= STATE_DAMPING["PRIDE"]  # do not restrain more
+    assert STATE_LR_MULTIPLIER["LAZY"] > 1.0                # a push to surpass
+
+
+# ── v4: the curiosity<->surprise refinement spiral (Kirill 2026-07-11) ──────
+
+def test_surprise_returns_to_curiosity_to_refine():
+    # after meeting a surprise, hunt EVEN MORE precisely -- do not settle
+    sm = DAEGState()
+    sm.current_state = "SURPRISE"
+    for _ in range(3):
+        s = sm.update_state_by_frequency(0.944, resonance=0.9, improving=True)
+    assert s == "CURIOUS"          # returns to the hunt, not to BALANCE
+    assert sm.refine_cycles >= 1   # one localise-truth-better pass counted
+
+
+def test_surprise_collapse_is_not_forced_into_curiosity():
+    # if the fruits actually turned, the spiral does not force the return
+    sm = DAEGState()
+    sm.current_state = "SURPRISE"
+    for _ in range(3):
+        s = sm.update_state_by_frequency(0.944, resonance=0.9, improving=False)
+    assert s == "BALANCE"          # no forced CURIOUS when not improving
+    assert sm.refine_cycles == 0

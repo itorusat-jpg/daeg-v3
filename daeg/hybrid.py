@@ -79,6 +79,9 @@ STATE_DAMPING = {
     "SURPRISE": 0.55,
     "BALANCE": 0.98,   # v3 membrane law: never a wall, never satsang --
                        # even in trust-flow DAEG keeps a film of self-distinction
+    "LAZY": 0.96,      # v4: laziness = the coasting step that vanishes. Do NOT
+                       # add restraint on top -- keep the step alive, act now
+                       # ("сразу действовать", не откладывать).
 }
 
 
@@ -412,6 +415,7 @@ STATE_LR_MULTIPLIER = {
     "CURIOUS": 1.2,    # v3: eager but not reckless
     "SURPRISE": 0.6,   # v3: flooded channels -- hold, exit, learn afterward
     "BALANCE": 1.0,
+    "LAZY": 1.15,      # v4: gentle push to surpass -- anti-coast, not reckless
 }
 
 
