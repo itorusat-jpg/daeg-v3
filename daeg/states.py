@@ -24,11 +24,18 @@ class DAEGState:
         "BALANCE":  0.944,   # → Cantor 0.944
     }
 
-    def __init__(self, theta_pride=0.8, theta_fool=0.3, epsilon_loss=0.01):
+    def __init__(self, theta_pride=0.8, theta_fool=0.3, epsilon_loss=0.01,
+                 generative_balance=False):
         self.theta_pride = theta_pride
         self.theta_fool = theta_fool
         self.epsilon_loss = epsilon_loss
         self.current_state = "BALANCE"
+
+        # v5 (opt-in, default OFF -- does NOT touch the validated v4 flow):
+        # generative BALANCE = "поток покоя". See update_state_by_frequency.
+        self.generative_balance = generative_balance
+        self._balance_dwell = 0
+        self.balance_scan_every = 8    # cadence of the light-curious probe
 
         # R6: State dwell-time scheduling.
         # Prevents rapid INIT ↔ UNCERT oscillation in final training epochs
@@ -158,6 +165,23 @@ class DAEGState:
         if (self.current_state == "CONF" and improving is not False
                 and best_state in ("CONF", "BALANCE")):
             best_state = "CURIOUS"
+
+        # v5 (opt-in, Kirill 2026-07-11): GENERATIVE BALANCE -- "поток покоя".
+        # Pure BALANCE is a tunnel. Wrap it in a LIGHT curiosity that quietly
+        # scans for growth WHILE resting: every few steps of settled rest, if
+        # growth is still available (improving), reach out with a CURIOUS
+        # probe -- rest that keeps surfacing the next find. A touch of
+        # confidence = when there is nothing to reach for, just stay at rest.
+        # OFF by default; the validated v4 detector is untouched.
+        if self.generative_balance and best_state == "BALANCE":
+            if improving is True:
+                self._balance_dwell += 1
+                if self._balance_dwell >= self.balance_scan_every:
+                    best_state = "CURIOUS"     # keep reaching until it commits
+            else:
+                self._balance_dwell = 0        # nothing to reach -> rest
+        elif self.generative_balance and best_state != "BALANCE":
+            self._balance_dwell = 0
 
         # count a completed refinement pass only on the real committed return
         _prev_state = self.current_state

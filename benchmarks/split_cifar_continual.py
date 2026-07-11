@@ -137,6 +137,13 @@ def make_variant(name: str, model: nn.Module):
     if name in ("daeg_full", "daeg_fisher", "arbiter", "breath", "alchemy",
                 "arbiter_pw", "synaptic"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
+    if name == "balance_flow":
+        # v5 (opt-in): generative BALANCE -- rest that reaches. Same daeg_full
+        # engine, but the psyche's BALANCE lightly scans for growth instead of
+        # resting inert. Does not change any other variant.
+        opt = AblatedDAEG(model.parameters(), lr=1e-3)
+        opt.state_manager.generative_balance = True
+        return opt
     if name == "goldbal":
         opt = AblatedDAEG(model.parameters(), lr=1e-3)
         _goldbal_wrap(opt.continuum)

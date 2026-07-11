@@ -175,6 +175,38 @@ def test_confirmation_does_not_linger_in_conf():
     assert s == "CURIOUS"          # confirmation loop, not settled certainty
 
 
+# ── v5 (opt-in): generative BALANCE / "поток покоя" (Kirill 2026-07-11) ──────
+
+def test_generative_balance_is_off_by_default():
+    # default: BALANCE is passive rest, exactly as validated in v4
+    sm = DAEGState()
+    assert sm.generative_balance is False
+    sm.current_state = "BALANCE"
+    for _ in range(20):
+        s = sm.update_state_by_frequency(0.944, resonance=0.9, improving=True)
+    assert s == "BALANCE"          # never probes when the flag is off
+
+
+def test_generative_balance_probes_for_growth_when_on():
+    # rest that reaches: while resting AND still improving, it periodically
+    # sends a light CURIOUS probe to scan for a growth path
+    sm = DAEGState(generative_balance=True)
+    sm.current_state = "BALANCE"
+    seen_curious = any(
+        sm.update_state_by_frequency(0.944, resonance=0.9, improving=True)
+        == "CURIOUS" for _ in range(30))
+    assert seen_curious
+
+
+def test_generative_balance_just_rests_when_no_growth():
+    # a touch of confidence: nothing to reach for -> stay at rest
+    sm = DAEGState(generative_balance=True)
+    sm.current_state = "BALANCE"
+    for _ in range(20):
+        s = sm.update_state_by_frequency(0.944, resonance=0.9, improving=False)
+    assert s == "BALANCE"
+
+
 def test_curiosity_that_finds_flashes_confirmation():
     # a strong resonance match turns the hunt into a brief CONF confirmation
     sm = DAEGState()
