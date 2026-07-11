@@ -351,7 +351,7 @@ def _n_classes(dataset: str, smoke: bool) -> int:
 
 def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
             results_dir, device, smoke, label_noise=0.0, dataset_tag=None,
-            model="smallcnn"):
+            model="smallcnn", num_workers=0):
     torch.manual_seed(seed)
     np.random.seed(seed)
 
@@ -361,14 +361,14 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
                                _n_classes(dataset, smoke), seed)
     dataset_tag = dataset_tag or dataset
     model = model_fn().to(device)
-    # num_workers=0: multiprocessing workers loading Arrow-backed HF
-    # datasets crash unattended overnight runs on Colab (worker dies,
-    # DataLoader hangs on queue.get() until Colab force-restarts the
-    # runtime). Single-process loading is slower but never crashes --
-    # correct tradeoff for an unattended multi-hour run.
+    # num_workers default 0: multiprocessing workers loading Arrow-backed HF
+    # datasets can crash unattended Colab runs (worker dies, DataLoader hangs
+    # on queue.get() until a force-restart). Single-process never crashes.
+    # On a fast GPU (A100) 0 bottlenecks -- pass --num-workers 4 to feed it,
+    # but then avoid manual interrupts mid-run.
     train_dl = DataLoader(train, batch_size=batch, shuffle=True,
-                          num_workers=0, drop_last=True)
-    test_dl = DataLoader(test, batch_size=512, num_workers=0)
+                          num_workers=num_workers, drop_last=True)
+    test_dl = DataLoader(test, batch_size=512, num_workers=num_workers)
     total_steps = epochs * len(train_dl)
     opt, pure = make_optimizer(optimizer_name, model, total_steps)
     criterion = nn.CrossEntropyLoss()
@@ -498,6 +498,10 @@ def main():
     ap.add_argument("--seeds", nargs="+", type=int, default=[42, 123, 456])
     ap.add_argument("--epochs", type=int, default=50)
     ap.add_argument("--batch", type=int, default=128)
+    ap.add_argument("--num-workers", type=int, default=0,
+                    help="DataLoader workers. 0 = crash-safe (default). On a "
+                         "fast GPU (A100) use 4 to feed it, but don't manually "
+                         "interrupt mid-run.")
     ap.add_argument("--data-dir", default="./data")
     ap.add_argument("--results-dir", default="./results")
     ap.add_argument("--label-noise", type=float, default=0.0,
@@ -540,7 +544,7 @@ def main():
                               args.batch, args.data_dir, args.results_dir,
                               device, args.smoke,
                               label_noise=args.label_noise, dataset_tag=tag,
-                              model=args.model)
+                              model=args.model, num_workers=args.num_workers)
                 _append(os.path.join(args.results_dir, "finals.csv"),
                         ["dataset", "optimizer", "seed", "final_acc",
                          "best_acc", "total_sec"],

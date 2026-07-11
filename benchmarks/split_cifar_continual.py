@@ -362,7 +362,7 @@ def _accuracy(model, loader, device) -> float:
 
 
 def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
-            dataset="cifar10"):
+            dataset="cifar10", num_workers=0):
     torch.manual_seed(seed)
     np.random.seed(seed)
     train_subsets, test_subsets = load_split_cifar(data_dir, smoke, dataset)
@@ -395,10 +395,10 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
         _sm = getattr(opt, "state_manager", None)
         if _sm is not None and hasattr(_sm, "notify_new_task"):
             _sm.notify_new_task()
-        # num_workers=0: see full_benchmark.py -- multiprocessing workers
-        # on Arrow-backed HF datasets crash unattended Colab runs
+        # num_workers default 0: crash-safe. On a fast GPU (A100) pass
+        # --num-workers 4 to feed it (but then no manual interrupts mid-run).
         dl = DataLoader(train_set, batch_size=batch, shuffle=True,
-                        num_workers=0, drop_last=True)
+                        num_workers=num_workers, drop_last=True)
         model.train()
         for _ in range(epochs_per_task):
             for x, y in dl:
@@ -508,6 +508,9 @@ def main():
                     default=[0, 1, 2, 3, 4])
     ap.add_argument("--epochs-per-task", type=int, default=5)
     ap.add_argument("--batch", type=int, default=128)
+    ap.add_argument("--num-workers", type=int, default=0,
+                    help="DataLoader workers. 0 = crash-safe (default). On a "
+                         "fast GPU (A100) use 4; then don't interrupt mid-run.")
     ap.add_argument("--dataset", choices=["cifar10", "cifar100"],
                     default="cifar10",
                     help="cifar10 = 5 tasks x 2 classes; cifar100 = "
@@ -546,7 +549,7 @@ def main():
             t0 = time.time()
             r = run_one(variant, seed, args.epochs_per_task, args.batch,
                         args.data_dir, device, args.smoke,
-                        dataset=args.dataset)
+                        dataset=args.dataset, num_workers=args.num_workers)
             for i in range(len(TASKS)):
                 _append(detail_csv,
                         ["dataset", "variant", "seed", "task", "acc_after",
