@@ -232,12 +232,13 @@ class AdamWithDAEGModulation(Optimizer):
         return g_daeg
 
     @torch.no_grad()
-    def step(self, closure=None):
-        loss = None
-        if closure is not None:
-            with torch.enable_grad():
-                loss = closure()
-
+    def _run_gate(self) -> float:
+        """Compute the DAEG gate ``g_daeg`` for the CURRENT gradients: grad
+        statistics -> cognitive state -> Continuum -> g_daeg. Updates all the
+        telemetry (current_state, alpha/beta, confidence, improving, g_daeg)
+        but does NOT touch parameters. Extracted from step() so the same gate
+        can also modulate an EXTERNAL base optimizer via delta-scaling (see
+        daeg.modulated.DAEGModulated). Returns total_norm."""
         self._step_count += 1
 
         # ── 1. Collect gradient statistics across all params for this step ─────
@@ -256,8 +257,6 @@ class AdamWithDAEGModulation(Optimizer):
         self.confidence = confidence
 
         # ── 2. Cognitive state selection (oscillator + resonance) ───────────────
-        # Runs every step but is NOT returned/printed -- invisible by default.
-        # Read it via TelemetryCallback, or pass debug=True for DEBUG-level logs.
         rhythm = (self._step_count % 100) / 100.0  # cyclic progress proxy
         if self._gn_fast is None:
             self._gn_fast = self._gn_slow = total_norm
@@ -273,12 +272,22 @@ class AdamWithDAEGModulation(Optimizer):
         self.alpha, self.beta = self.continuum.update(A=total_norm, I=confidence)
 
         # ── 4. g_daeg: single scalar damping multiplier for this step ───────────
-        # self.continuum.alpha is used directly inside _compute_g_daeg -- see there.
         if self._force_g_daeg is not None:
             self.g_daeg = float(self._force_g_daeg)
         else:
             self.g_daeg = self._compute_g_daeg(total_norm)
         self.prev_grad_norm = total_norm
+        return total_norm
+
+    @torch.no_grad()
+    def step(self, closure=None):
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
+
+        # ── 1-4. DAEG gate (grad stats -> state -> continuum -> g_daeg) ─────────
+        self._run_gate()
 
         # ── 4b. MetaAutoTuner: adapt base_lr in real time (opt-in) ──────────────
         if self.meta_tuner is not None:

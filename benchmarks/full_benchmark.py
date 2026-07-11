@@ -343,11 +343,14 @@ def _goldbal_wrap(continuum):
     continuum.update = update
 
 
-def make_optimizer(name: str, model: nn.Module, total_steps: int):
-    """Returns (torch_optimizer, daeg_pure_modulator_or_None)."""
+def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
+    """Returns (torch_optimizer, daeg_pure_modulator_or_None). lr_mult scales
+    each optimizer's default LR (for a fair --lr-mult sweep around the native
+    values of Lion/Muon/etc, so a competitor is never under-served)."""
     params = model.parameters()
+    m = lr_mult
     if name == "adam":
-        return torch.optim.Adam(params, lr=1e-3), None
+        return torch.optim.Adam(params, lr=1e-3 * m), None
     if name == "daeg_alchemy":
         # scheduler attached in run_one (needs the optimizer instance)
         from daeg import AdamWithDAEGModulation
@@ -359,11 +362,22 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int):
         _goldbal_wrap(opt.continuum)
         return opt, None
     if name == "adamw":
-        return torch.optim.AdamW(params, lr=1e-3, weight_decay=1e-2), None
+        return torch.optim.AdamW(params, lr=1e-3 * m, weight_decay=1e-2), None
     if name == "lion":
-        return Lion(params, lr=1e-4, weight_decay=1e-2), None
+        return Lion(params, lr=1e-4 * m, weight_decay=1e-2), None
     if name == "muon":
-        return Muon(params), None
+        return Muon(params, muon_lr=0.02 * m), None
+    if name in ("daeg_adamw", "daeg_lion", "daeg_muon"):
+        # DAEG modulation LAYER wrapped around a modern optimizer -- does the
+        # gate improve Lion/Muon/AdamW too, not only Adam? (Kirill 2026-07-11)
+        from daeg.modulated import DAEGModulated
+        if name == "daeg_adamw":
+            base = torch.optim.AdamW(params, lr=1e-3 * m, weight_decay=1e-2)
+        elif name == "daeg_lion":
+            base = Lion(params, lr=1e-4 * m, weight_decay=1e-2)
+        else:
+            base = Muon(params, muon_lr=0.02 * m)
+        return DAEGModulated(base), None
     if name == "daeg_hybrid":
         from daeg import AdamWithDAEGModulation
         return AdamWithDAEGModulation(params, lr=1e-3,
@@ -437,7 +451,7 @@ def _n_classes(dataset: str, smoke: bool) -> int:
 
 def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
             results_dir, device, smoke, label_noise=0.0, dataset_tag=None,
-            model="smallcnn", num_workers=0):
+            model="smallcnn", num_workers=0, lr_mult=1.0):
     torch.manual_seed(seed)
     np.random.seed(seed)
 
@@ -456,7 +470,7 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
                           num_workers=num_workers, drop_last=True)
     test_dl = DataLoader(test, batch_size=512, num_workers=num_workers)
     total_steps = epochs * len(train_dl)
-    opt, pure = make_optimizer(optimizer_name, model, total_steps)
+    opt, pure = make_optimizer(optimizer_name, model, total_steps, lr_mult=lr_mult)
     criterion = nn.CrossEntropyLoss()
     sched = None
     stage_counter = None
@@ -588,6 +602,11 @@ def main():
                     help="DataLoader workers. 0 = crash-safe (default). On a "
                          "fast GPU (A100) use 4 to feed it, but don't manually "
                          "interrupt mid-run.")
+    ap.add_argument("--lr-mult", type=float, default=1.0,
+                    help="Multiply each optimizer's default LR (fair LR sweep: "
+                         "run with e.g. 0.3 / 1.0 / 3.0). NOTE: use a SEPARATE "
+                         "--results-dir per value, else rows collide by "
+                         "(dataset,optimizer,seed) and resume skips them.")
     ap.add_argument("--data-dir", default="./data")
     ap.add_argument("--results-dir", default="./results")
     ap.add_argument("--label-noise", type=float, default=0.0,
@@ -630,7 +649,8 @@ def main():
                               args.batch, args.data_dir, args.results_dir,
                               device, args.smoke,
                               label_noise=args.label_noise, dataset_tag=tag,
-                              model=args.model, num_workers=args.num_workers)
+                              model=args.model, num_workers=args.num_workers,
+                              lr_mult=args.lr_mult)
                 _append(os.path.join(args.results_dir, "finals.csv"),
                         ["dataset", "optimizer", "seed", "final_acc",
                          "best_acc", "total_sec"],
