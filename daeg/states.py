@@ -25,11 +25,18 @@ class DAEGState:
     }
 
     def __init__(self, theta_pride=0.8, theta_fool=0.3, epsilon_loss=0.01,
-                 generative_balance=False, fool_reset=False):
+                 generative_balance=False, fool_reset=False,
+                 conf_resonance=0.92):
         self.theta_pride = theta_pride
         self.theta_fool = theta_fool
         self.epsilon_loss = epsilon_loss
         self.current_state = "BALANCE"
+
+        # v6 fix: CONF find-threshold. v4 used 0.85 -> CONF fired ~400x/run and
+        # cost pure ResNet ~1.3pp (measured: v4 pure ResNet +2.1pp vs v2.3
+        # +3.4pp). Raise to 0.92 so a "find" is a genuine strong match, not
+        # routine calm -> CONF stays the rare point-flash it was designed to be.
+        self.conf_resonance = conf_resonance
 
         # v5 (opt-in, default OFF -- does NOT touch the validated v4 flow):
         # generative BALANCE = "поток покоя". See update_state_by_frequency.
@@ -159,7 +166,7 @@ class DAEGState:
         # to BALANCE (trust) until a new task; a false match falls to its
         # shadow FOOL via the low-resonance map above.
         if (self.current_state == "CURIOUS" and resonance is not None
-                and resonance >= 0.85 and improving is not False):
+                and resonance >= self.conf_resonance and improving is not False):
             best_state = "CONF"
 
         # v4 (refined 2026-07-11): CONF is a flash, not a resting place. From

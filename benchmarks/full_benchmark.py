@@ -451,7 +451,7 @@ def _n_classes(dataset: str, smoke: bool) -> int:
 
 def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
             results_dir, device, smoke, label_noise=0.0, dataset_tag=None,
-            model="smallcnn", num_workers=0, lr_mult=1.0):
+            model="smallcnn", num_workers=0, lr_mult=1.0, data_frac=1.0):
     torch.manual_seed(seed)
     np.random.seed(seed)
 
@@ -460,6 +460,14 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
         train = corrupt_labels(train, label_noise,
                                _n_classes(dataset, smoke), seed)
     dataset_tag = dataset_tag or dataset
+    if data_frac < 1.0:
+        # low-data regime: keep a seeded random fraction of the train set
+        from torch.utils.data import Subset
+        n = len(train)
+        k = min(n, max(batch * 2, int(round(n * data_frac))))
+        idx = np.random.RandomState(seed).choice(n, size=k, replace=False)
+        train = Subset(train, idx.tolist())
+        dataset_tag = f"{dataset_tag}_f{data_frac}"   # distinct CSV key
     model = model_fn().to(device)
     # num_workers default 0: multiprocessing workers loading Arrow-backed HF
     # datasets can crash unattended Colab runs (worker dies, DataLoader hangs
@@ -602,6 +610,9 @@ def main():
                     help="DataLoader workers. 0 = crash-safe (default). On a "
                          "fast GPU (A100) use 4 to feed it, but don't manually "
                          "interrupt mid-run.")
+    ap.add_argument("--data-frac", type=float, default=1.0,
+                    help="Low-data regime: fraction of the train set to keep "
+                         "(e.g. 0.1 = 10%). Tagged in results as <dataset>_f<frac>.")
     ap.add_argument("--lr-mult", type=float, default=1.0,
                     help="Multiply each optimizer's default LR (fair LR sweep: "
                          "run with e.g. 0.3 / 1.0 / 3.0). NOTE: use a SEPARATE "
@@ -650,7 +661,7 @@ def main():
                               device, args.smoke,
                               label_noise=args.label_noise, dataset_tag=tag,
                               model=args.model, num_workers=args.num_workers,
-                              lr_mult=args.lr_mult)
+                              lr_mult=args.lr_mult, data_frac=args.data_frac)
                 _append(os.path.join(args.results_dir, "finals.csv"),
                         ["dataset", "optimizer", "seed", "final_acc",
                          "best_acc", "total_sec"],
