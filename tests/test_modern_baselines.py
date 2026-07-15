@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "benchmarks"))
 import torch
 import torch.nn as nn
 
-from full_benchmark import Lion, Muon
+from baselines import Lion, Muon
 from daeg.modulated import DAEGModulated
 
 

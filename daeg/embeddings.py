@@ -1,3 +1,6 @@
+# VESTIGIAL: no live imports anywhere in the codebase as of 2026-07 (grep
+# clean). Kept pending review -- PhiEmbedding (Zeckendorf φ-decay positional
+# coding) is a seed for the future own-transformer, not wired into any product.
 import torch
 
 class PhiEmbedding:

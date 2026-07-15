@@ -64,7 +64,7 @@ from daeg.hybrid import HybridLRScheduler  # noqa: E402
 from daeg.resonant import ResonantDAEG  # noqa: E402
 from daeg.synaptic import SynapticConsolidator  # noqa: E402
 from daeg.modulated import DAEGModulated  # noqa: E402
-from full_benchmark import Lion, Muon  # noqa: E402  (shared modern baselines)
+from baselines import Lion, Muon  # noqa: E402  (shared modern baselines)
 
 # Alchemy stage -> lr scaling (from the corpus doc "Интеграции систем",
 # Алхимия x DAEG, table 4.7: Нигредо lr_max=0.1, Цитринитас lr_mid=0.01,

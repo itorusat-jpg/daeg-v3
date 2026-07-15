@@ -1,0 +1,126 @@
+"""
+benchmarks/baselines.py -- shared modern-optimizer baselines (Lion, Muon).
+
+Extracted from full_benchmark.py so BOTH benches (full_benchmark.py and
+split_cifar_continual.py) import them from one place instead of the continual
+bench importing from the heavy full_benchmark script.
+
+Inline implementations to avoid extra dependencies. Reference:
+  Lion  -- Chen et al., 2023 ("Symbolic Discovery of Optimization Algorithms")
+  Muon  -- Keller Jordan, 2024 (Newton-Schulz orthogonalized momentum)
+"""
+import torch
+
+
+class Lion(torch.optim.Optimizer):
+    """Lion -- sign-of-interpolated-momentum update. Hyperparameters follow
+    the paper: lr ~3-10x smaller than Adam's, weight decay ~3-10x larger."""
+
+    def __init__(self, params, lr=1e-4, betas=(0.9, 0.99), weight_decay=1e-2):
+        defaults = dict(lr=lr, betas=betas, weight_decay=weight_decay)
+        super().__init__(params, defaults)
+
+    @torch.no_grad()
+    def step(self, closure=None):
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
+        for group in self.param_groups:
+            lr, (b1, b2), wd = group["lr"], group["betas"], group["weight_decay"]
+            for p in group["params"]:
+                if p.grad is None:
+                    continue
+                state = self.state[p]
+                if "m" not in state:
+                    state["m"] = torch.zeros_like(p)
+                m = state["m"]
+                update = (m * b1 + p.grad * (1 - b1)).sign_()
+                if wd != 0:
+                    update = update.add(p, alpha=wd)
+                p.add_(update, alpha=-lr)
+                m.mul_(b2).add_(p.grad, alpha=1 - b2)
+        return loss
+
+
+def _zeropower_via_newtonschulz5(G, steps=5, eps=1e-7):
+    """Orthogonalize a 2D matrix G via 5 quintic Newton-Schulz iterations
+    (Keller Jordan, 2024). Returns an (approximately) orthogonal matrix with
+    the same shape/orientation as G."""
+    a, b, c = 3.4445, -4.7750, 2.0315
+    X = G.float()
+    transposed = X.size(0) > X.size(1)
+    if transposed:
+        X = X.T
+    X = X / (X.norm() + eps)
+    for _ in range(steps):
+        A = X @ X.T
+        B = b * A + c * (A @ A)
+        X = a * X + B @ X
+    if transposed:
+        X = X.T
+    return X.to(G.dtype)
+
+
+class Muon(torch.optim.Optimizer):
+    """Muon -- momentum orthogonalized by Newton-Schulz for matrix params
+    (ndim>=2; conv weights flattened to (out, -1)), AdamW fallback for 1D
+    params (biases, norm scales/shifts).
+
+    NOTE (honest): Muon is LR-sensitive. These defaults are reasonable but NOT
+    per-task tuned -- a fully fair comparison should sweep muon_lr, else Muon
+    is under-served (as unfair to it as comparing only to a weak Adam)."""
+
+    def __init__(self, params, muon_lr=0.02, momentum=0.95, adam_lr=3e-4,
+                 betas=(0.9, 0.95), weight_decay=1e-2, ns_steps=5):
+        defaults = dict(muon_lr=muon_lr, momentum=momentum, adam_lr=adam_lr,
+                        betas=betas, weight_decay=weight_decay, ns_steps=ns_steps)
+        super().__init__(params, defaults)
+
+    @torch.no_grad()
+    def step(self, closure=None):
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
+        for group in self.param_groups:
+            wd = group["weight_decay"]
+            mom = group["momentum"]
+            for p in group["params"]:
+                if p.grad is None:
+                    continue
+                g = p.grad
+                state = self.state[p]
+                if p.ndim >= 2:
+                    # Muon path: Nesterov momentum, then orthogonalize
+                    if "m" not in state:
+                        state["m"] = torch.zeros_like(g)
+                    buf = state["m"]
+                    buf.mul_(mom).add_(g)
+                    g = g.add(buf, alpha=mom)                 # nesterov
+                    g2d = g.reshape(g.size(0), -1)
+                    g2d = _zeropower_via_newtonschulz5(g2d, group["ns_steps"])
+                    rows, cols = g2d.shape
+                    upd = g2d.reshape(p.shape)
+                    scale = max(1.0, rows / cols) ** 0.5      # RMS match
+                    if wd != 0:
+                        p.mul_(1 - group["muon_lr"] * wd)
+                    p.add_(upd, alpha=-group["muon_lr"] * scale)
+                else:
+                    # AdamW fallback for 1D params
+                    if "step" not in state:
+                        state["step"] = 0
+                        state["ea"] = torch.zeros_like(g)
+                        state["eas"] = torch.zeros_like(g)
+                    state["step"] += 1
+                    b1, b2 = group["betas"]
+                    ea, eas = state["ea"], state["eas"]
+                    ea.mul_(b1).add_(g, alpha=1 - b1)
+                    eas.mul_(b2).addcmul_(g, g, value=1 - b2)
+                    bc1 = 1 - b1 ** state["step"]
+                    bc2 = 1 - b2 ** state["step"]
+                    denom = (eas.sqrt() / (bc2 ** 0.5)).add_(1e-8)
+                    if wd != 0:
+                        p.mul_(1 - group["adam_lr"] * wd)
+                    p.addcdiv_(ea / bc1, denom, value=-group["adam_lr"])
+        return loss

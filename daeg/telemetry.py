@@ -1,4 +1,8 @@
 """
+VESTIGIAL: no live imports anywhere as of 2026-07 (grep clean; the studio
+telemetry package daeg/studio/telemetry.py superseded this). Kept pending
+review.
+
 daeg/telemetry.py — TelemetryCallback for DAEG HYBRID.
 
 Framework-agnostic logging hook for manual PyTorch training loops. Call
