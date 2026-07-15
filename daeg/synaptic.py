@@ -73,10 +73,22 @@ class SynapticConsolidator:
         theta_tag: float = 1.5,
         pull_cap: float = 0.1,
         device=None,
+        shadow: bool = False,
+        shadow_decay: float = 0.01,
     ):
         self.k = k_anchors
         self.theta_tag = theta_tag
         self.pull_cap = pull_cap
+
+        # v6 opt-in (default OFF): synaptic SHADOW -- a slowly-decaying copy of
+        # importance. A node that was important, faded, then returns does NOT
+        # re-consolidate from scratch: eff_tag = max(tag, shadow*0.9) crosses
+        # the threshold faster (DeepSeek 2026-07 shadow formula). Off by
+        # default -> the validated synaptic behaviour is unchanged.
+        self.shadow = shadow
+        self.shadow_decay = shadow_decay
+        self._shadow_tag = (torch.zeros(shape, device=device)
+                            if shadow else None)
 
         # Скорости EMA якорей на золото-разнесённых временах τ_k = tau0·φ^k.
         self._alphas = [1.0 / (tau0 * PHI ** i) for i in range(k_anchors)]
@@ -93,12 +105,21 @@ class SynapticConsolidator:
         # Быстрая EMA важности узла.
         self._tag.mul_(0.9).add_(imp, alpha=0.1)
 
+        # v6 shadow: slow EMA of importance; a returning pattern re-crosses the
+        # consolidation threshold from its shadow head-start, not from zero.
+        if self.shadow:
+            self._shadow_tag.mul_(1 - self.shadow_decay).add_(
+                self._tag, alpha=self.shadow_decay)
+            eff_tag = torch.maximum(self._tag, self._shadow_tag * 0.9)
+        else:
+            eff_tag = self._tag
+
         # Белковый пул общий и ограниченный -> узлы КОНКУРИРУЮТ. Метка ставится
         # там, где важность выделяется на фоне других узлов (кросс-узловая
         # медиана), а не относительно собственного прошлого. Так шум,
         # растущий вместе со всеми, метку не получает.
         ref = self._tag.median()
-        newly = (self._tag > self.theta_tag * ref) & (~self.consolidated)
+        newly = (eff_tag > self.theta_tag * ref) & (~self.consolidated)
         self.consolidated |= newly
 
     def capture(self, param: torch.Tensor) -> None:

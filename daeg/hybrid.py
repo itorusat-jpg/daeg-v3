@@ -276,6 +276,22 @@ class AdamWithDAEGModulation(Optimizer):
             self.g_daeg = float(self._force_g_daeg)
         else:
             self.g_daeg = self._compute_g_daeg(total_norm)
+
+        # v6 opt-in (default OFF): SOFT TRANSITIONS -- when the state just
+        # changed, blend g_daeg toward its new value over a few steps instead
+        # of jumping (the damping change is smooth, not a cliff). Lazy-inited
+        # attrs so no __init__ change; propagates to the DAEGModulated overlay
+        # since it reuses this gate.
+        if getattr(self.state_manager, "soft_transitions", False):
+            if getattr(self, "_soft_prev_state", None) != self.current_state:
+                self._soft_blend_left = 3
+                self._soft_prev_state = self.current_state
+            if getattr(self, "_soft_blend_left", 0) > 0 \
+                    and getattr(self, "_soft_last_g", None) is not None:
+                self.g_daeg = 0.5 * self._soft_last_g + 0.5 * self.g_daeg
+                self._soft_blend_left -= 1
+            self._soft_last_g = self.g_daeg
+
         self.prev_grad_norm = total_norm
         return total_norm
 

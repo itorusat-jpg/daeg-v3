@@ -153,8 +153,20 @@ def make_variant(name: str, model: nn.Module):
             base = Muon(model.parameters(), muon_lr=0.02)
         return DAEGModulated(base)
     if name in ("daeg_full", "daeg_fisher", "arbiter", "breath", "alchemy",
-                "arbiter_pw", "synaptic"):
+                "arbiter_pw", "synaptic", "synaptic_shadow"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
+    if name in ("soft", "reflect", "symbiosis"):
+        # v6 composable opt-in on the continual profile. symbiosis = all v6 on
+        # (synaptic+shadow consolidators wired in run_one) + soft + reflect.
+        opt = AblatedDAEG(model.parameters(), lr=1e-3)
+        if name in ("soft", "symbiosis"):
+            opt.state_manager.soft_transitions = True
+        if name in ("reflect", "symbiosis"):
+            opt.state_manager.context_reflect = True
+        if name == "symbiosis":
+            opt.state_manager.generative_balance = True
+            opt.state_manager.fool_reset = True
+        return opt
     if name == "balance_flow":
         # v5 (opt-in): generative BALANCE -- rest that reaches. Same daeg_full
         # engine, but the psyche's BALANCE lightly scans for growth instead of
@@ -399,9 +411,11 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     # observe/capture build tags+anchors on the weights that repeatedly
     # matter; from the 2nd task on, pull holds those weights against
     # forgetting -- redundancy, not a Fisher freeze.
-    synaptic = ([SynapticConsolidator(p.shape, device=p.device)
+    _shadow = variant in ("synaptic_shadow", "symbiosis")
+    synaptic = ([SynapticConsolidator(p.shape, device=p.device, shadow=_shadow)
                  for p in model.parameters()]
-                if variant in ("synaptic", "synaptic_fool") else None)
+                if variant in ("synaptic", "synaptic_fool", "synaptic_shadow",
+                               "symbiosis") else None)
     # v4 telemetry: watch which states actually live across task switches --
     # LAZY (pride's shadow) and the curiosity<->surprise spiral live here.
     stage_counter = Counter() if hasattr(opt, "current_state") else None

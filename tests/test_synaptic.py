@@ -52,3 +52,25 @@ def test_untagged_node_has_zero_pull():
     cons = SynapticConsolidator(torch.Size([4]))
     # before any consolidation there is no restoring force anywhere (free flow)
     assert int(torch.count_nonzero(cons.pull(torch.zeros(4)))) == 0
+
+
+def test_v6_shadow_speeds_reconsolidation_of_returning_node():
+    # v6 opt-in shadow: a node that was important, faded, then returns should
+    # re-consolidate at least as fast WITH shadow as without (shadow keeps a
+    # head-start). Node 0 gets an early burst, a long quiet gap, then returns.
+    def run(shadow):
+        torch.manual_seed(0)
+        cons = SynapticConsolidator(torch.Size([4]), theta_tag=1.3, shadow=shadow)
+        first = None
+        for t in range(120):
+            g = torch.randn(4) * 0.01
+            if t < 20 or t >= 100:          # burst early, gap, burst late
+                g[0] += 0.6
+            cons.observe(g)
+            if first is None and bool(cons.consolidated[0]):
+                first = t
+        return first, bool(cons.consolidated[0])
+    t_shadow, done_shadow = run(True)
+    t_plain, done_plain = run(False)
+    assert done_shadow                       # shadow consolidates node 0
+    assert t_shadow <= t_plain                # and no later than plain

@@ -280,6 +280,19 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
         else:
             opt.state_manager.fool_reset = True
         return opt, None
+    if name in ("daeg_soft", "daeg_reflect", "daeg_rhythm", "daeg_symbiosis"):
+        # v6 composable opt-in mechanisms (each isolated + symbiosis = all on).
+        # rhythm attaches a RhythmScheduler in run_one; the rest are state flags.
+        from daeg import AdamWithDAEGModulation
+        opt = AdamWithDAEGModulation(params, lr=1e-3 * m, use_meta_tuner=False)
+        if name in ("daeg_soft", "daeg_symbiosis"):
+            opt.state_manager.soft_transitions = True
+        if name in ("daeg_reflect", "daeg_symbiosis"):
+            opt.state_manager.context_reflect = True
+        if name == "daeg_symbiosis":
+            opt.state_manager.generative_balance = True
+            opt.state_manager.fool_reset = True
+        return opt, None
     if name == "daeg_hybrid_tuner":
         # meta-tuner ON: its designed scenario is noisy data — benchmark it
         # there (--label-noise), not as a default
@@ -371,6 +384,10 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
     if optimizer_name == "daeg_alchemy":
         from daeg.hybrid import HybridLRScheduler
         sched = HybridLRScheduler(opt, multipliers=ALCHEMY_LR)
+    elif optimizer_name in ("daeg_rhythm", "daeg_symbiosis"):
+        # v6 rhythm layer: breathe the LR on a Fibonacci-scaled Pi-wave
+        from daeg.rhythm import RhythmScheduler
+        sched = RhythmScheduler(opt, total_steps)
     # v3: state telemetry for EVERY daeg optimizer -- the live check of the
     # detector recalibration (v2.3 sat in INIT 41% of long runs)
     if hasattr(opt, "current_state") or pure is not None:

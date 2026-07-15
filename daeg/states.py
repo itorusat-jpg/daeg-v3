@@ -1,3 +1,5 @@
+from collections import deque
+
 
 class DAEGState:
     """
@@ -26,11 +28,21 @@ class DAEGState:
 
     def __init__(self, theta_pride=0.8, theta_fool=0.3, epsilon_loss=0.01,
                  generative_balance=False, fool_reset=False,
-                 conf_resonance=0.92):
+                 conf_resonance=0.92, context_reflect=False,
+                 soft_transitions=False):
         self.theta_pride = theta_pride
         self.theta_fool = theta_fool
         self.epsilon_loss = epsilon_loss
         self.current_state = "BALANCE"
+
+        # v6 opt-in (default OFF): context_reflect -- watch the committed-state
+        # history for a stuck A-B-A-B oscillation (e.g. UNCERT<->BALANCE) that
+        # dwell alone can't break, and force CURIOUS out of it. soft_transitions
+        # -- flag read by the optimizer to blend g_daeg across a state change
+        # (smooths the damping jump). Both OFF -> validated flow unchanged.
+        self.context_reflect = context_reflect
+        self.soft_transitions = soft_transitions
+        self._state_history = deque(maxlen=6)
 
         # v6 fix: CONF find-threshold. v4 used 0.85 -> CONF fired ~400x/run and
         # cost pure ResNet ~1.3pp (measured: v4 pure ResNet +2.1pp vs v2.3
@@ -213,6 +225,19 @@ class DAEGState:
         elif self.current_state != "FOOL":
             self._fool_dwell = 0
 
+        # v6 opt-in: CONTEXTUAL REFLECTION -- a stuck A-B-A-B oscillation in the
+        # committed-state history (e.g. UNCERT<->BALANCE) is a dead-loop that
+        # dwell alone won't break. Detect it and force CURIOUS (ask "why am I
+        # looping?" -> explore out), unless we are actually in an alarm state.
+        _reflect_break = False
+        if self.context_reflect and len(self._state_history) >= 4:
+            h = list(self._state_history)[-4:]
+            if (h[0] == h[2] and h[1] == h[3] and h[0] != h[1]
+                    and improving is not False
+                    and best_state not in ("SURPRISE", "FOOL", "OVER")):
+                best_state = "CURIOUS"
+                _reflect_break = True   # break the loop in one step (reflex)
+
         # count a completed refinement pass only on the real committed return
         _prev_state = self.current_state
 
@@ -225,6 +250,7 @@ class DAEGState:
         # anti-thrash dwell.
         reflex = (
             _fool_rebound
+            or _reflect_break
             or (best_state == "CURIOUS"
                 and self.current_state in ("SURPRISE", "LAZY")))
         threshold = 1 if reflex else self._dwell_min
@@ -245,6 +271,10 @@ class DAEGState:
         # v4: one refinement pass = a committed SURPRISE -> CURIOUS return
         if _prev_state == "SURPRISE" and self.current_state == "CURIOUS":
             self.refine_cycles += 1
+
+        # v6 context_reflect: record committed state for oscillation detection
+        if self.context_reflect:
+            self._state_history.append(self.current_state)
 
         return self.current_state
 
