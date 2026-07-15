@@ -16,6 +16,25 @@ def test_membrane_law_and_bold_infant():
     assert STATE_DAMPING["BALANCE"] == 0.98
 
 
+def test_conf_threshold_locked_at_092():
+    # v6 fix (2026-07-12): 0.85 fired CONF ~400x/run and cost pure ResNet
+    # ~1.3pp (measured +2.1pp vs v2.3 +3.4pp). Locked at 0.92 -- a silent
+    # revert to 0.85 must fail this test, not just fail in a Colab run.
+    sm = DAEGState()
+    assert sm.conf_resonance == 0.92
+    # below the new threshold: no CONF flash
+    sm.current_state = "CURIOUS"
+    for _ in range(3):
+        s = sm.update_state_by_frequency(0.722, resonance=0.87, improving=True)
+    assert s != "CONF"
+    # at/above the new threshold: CONF still fires
+    sm2 = DAEGState()
+    sm2.current_state = "CURIOUS"
+    for _ in range(3):
+        s2 = sm2.update_state_by_frequency(0.722, resonance=0.95, improving=True)
+    assert s2 == "CONF"
+
+
 def test_multiplier_table_philosophy_consistent():
     # no amplification on PRIDE (guard restrains) or SURPRISE (flooded)
     assert STATE_LR_MULTIPLIER["PRIDE"] < 1.0
