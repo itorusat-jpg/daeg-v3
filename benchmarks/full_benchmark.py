@@ -161,17 +161,22 @@ def load_dataset(name: str, data_dir: str, smoke: bool, model: str = "smallcnn")
         cls = (torchvision.datasets.CIFAR10 if name == "cifar10"
                else torchvision.datasets.CIFAR100)
         n = 10 if name == "cifar10" else 100
+        # bulletproof 3-tier load (never hard-crash on data):
+        #   1. local torchvision copy (instant)   2. HuggingFace CDN (fast)
+        #   3. torchvision download from source   (reliable last resort)
         try:
-            # download=False: reuse a local copy if present, but never hit
-            # cs.toronto.edu -- when it is up at all it serves at kB/s.
-            # uoft-cs/* on HuggingFace is the same official data (same
-            # images, same splits) on a fast CDN.
             train = cls(data_dir, train=True, download=False, transform=train_tf)
             test = cls(data_dir, train=False, download=False, transform=test_tf)
         except RuntimeError:
-            print(f"no local {name} copy, loading from HuggingFace uoft-cs/{name}")
-            train = _HFCifar(name, "train", train_tf)
-            test = _HFCifar(name, "test", test_tf)
+            try:
+                print(f"no local {name}; loading from HuggingFace uoft-cs/{name}", flush=True)
+                train = _HFCifar(name, "train", train_tf)
+                test = _HFCifar(name, "test", test_tf)
+            except Exception as e:
+                print(f"HuggingFace load failed ({type(e).__name__}: {e}); "
+                      f"falling back to torchvision download", flush=True)
+                train = cls(data_dir, train=True, download=True, transform=train_tf)
+                test = cls(data_dir, train=False, download=True, transform=test_tf)
         return train, test, lambda: model_fn_for(n)
 
     if name == "covtype":

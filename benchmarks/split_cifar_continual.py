@@ -372,17 +372,22 @@ def load_split_cifar(data_dir: str, smoke: bool, dataset: str = "cifar10"):
                         T.Normalize((0.5, 0.5, 0.5), (0.25, 0.25, 0.25))])
         cls = (torchvision.datasets.CIFAR10 if dataset == "cifar10"
                else torchvision.datasets.CIFAR100)
+        # bulletproof 3-tier load (never hard-crash on data):
+        #   1. local torchvision copy (instant)   2. HuggingFace CDN (fast)
+        #   3. torchvision download from source   (reliable last resort)
         try:
-            # download=False: reuse a local copy if present, but never hit
-            # cs.toronto.edu -- when it is up at all it serves at kB/s.
-            # uoft-cs/* on HuggingFace is the same official data (same
-            # images, same splits) on a fast CDN.
             full_train = cls(data_dir, train=True, download=False, transform=tf)
             full_test = cls(data_dir, train=False, download=False, transform=tf)
         except RuntimeError:
-            print(f"no local {dataset} copy, loading from HuggingFace uoft-cs/{dataset}")
-            full_train = _HFCifarSplit(dataset, "train", tf)
-            full_test = _HFCifarSplit(dataset, "test", tf)
+            try:
+                print(f"no local {dataset}; loading from HuggingFace uoft-cs/{dataset}", flush=True)
+                full_train = _HFCifarSplit(dataset, "train", tf)
+                full_test = _HFCifarSplit(dataset, "test", tf)
+            except Exception as e:
+                print(f"HuggingFace load failed ({type(e).__name__}: {e}); "
+                      f"falling back to torchvision download", flush=True)
+                full_train = cls(data_dir, train=True, download=True, transform=tf)
+                full_test = cls(data_dir, train=False, download=True, transform=tf)
         train_targets = torch.tensor(full_train.targets)
         test_targets = torch.tensor(full_test.targets)
 
