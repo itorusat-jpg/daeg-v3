@@ -63,6 +63,7 @@ from daeg.fisher import FisherMemory  # noqa: E402
 from daeg.hybrid import HybridLRScheduler  # noqa: E402
 from daeg.resonant import ResonantDAEG  # noqa: E402
 from daeg.synaptic import SynapticConsolidator  # noqa: E402
+from daeg.replay import ReplayBuffer, sleep_consolidate  # noqa: E402
 from daeg.modulated import DAEGModulated  # noqa: E402
 from baselines import Lion, Muon  # noqa: E402  (shared modern baselines)
 
@@ -153,8 +154,18 @@ def make_variant(name: str, model: nn.Module):
             base = Muon(model.parameters(), muon_lr=0.02)
         return DAEGModulated(base)
     if name in ("daeg_full", "daeg_fisher", "arbiter", "breath", "alchemy",
-                "arbiter_pw", "synaptic", "synaptic_shadow"):
+                "arbiter_pw", "synaptic", "synaptic_shadow", "synaptic_replay"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
+    if name == "symbiosis2":
+        # v4 flagship symbiosis: the full v6 psyche + synaptic (shadow) +
+        # replay-sleep consolidation (wired in run_one). "Спящий синапс":
+        # tag-and-capture awake, hippocampal replay asleep.
+        opt = AblatedDAEG(model.parameters(), lr=1e-3)
+        opt.state_manager.soft_transitions = True
+        opt.state_manager.context_reflect = True
+        opt.state_manager.generative_balance = True
+        opt.state_manager.fool_reset = True
+        return opt
     if name in ("soft", "reflect", "symbiosis"):
         # v6 composable opt-in on the continual profile. symbiosis = all v6 on
         # (synaptic+shadow consolidators wired in run_one) + soft + reflect.
@@ -416,11 +427,17 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     # observe/capture build tags+anchors on the weights that repeatedly
     # matter; from the 2nd task on, pull holds those weights against
     # forgetting -- redundancy, not a Fisher freeze.
-    _shadow = variant in ("synaptic_shadow", "symbiosis")
+    _shadow = variant in ("synaptic_shadow", "symbiosis", "symbiosis2")
     synaptic = ([SynapticConsolidator(p.shape, device=p.device, shadow=_shadow)
                  for p in model.parameters()]
                 if variant in ("synaptic", "synaptic_fool", "synaptic_shadow",
-                               "symbiosis") else None)
+                               "synaptic_replay", "symbiosis", "symbiosis2")
+                else None)
+    # v4 replay-sleep: bank each task's data; between tasks, sleep-rehearse the
+    # old data offline (recovers eroded accuracy + re-strengthens synaptic
+    # tags). Flagship, in-core for synaptic_replay / symbiosis2.
+    _replay = variant in ("synaptic_replay", "symbiosis2")
+    replay_buf = ReplayBuffer(capacity=64, seed=seed) if _replay else None
     # v4 telemetry: watch which states actually live across task switches --
     # LAZY (pride's shadow) and the curiosity<->surprise spiral live here.
     stage_counter = Counter() if hasattr(opt, "current_state") else None
@@ -436,6 +453,16 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
         # --num-workers 4 to feed it (but then no manual interrupts mid-run).
         dl = DataLoader(train_set, batch_size=batch, shuffle=True,
                         num_workers=num_workers, drop_last=True)
+        # v4 sleep at the task boundary: before learning the new task, replay
+        # the PAST offline -- recover accuracy the coming task would erode and
+        # re-strengthen synaptic tags. Buffer holds only tasks 0..t_idx-1.
+        if replay_buf is not None and t_idx >= 1:
+            rl = sleep_consolidate(model, criterion, opt, replay_buf,
+                                   n_batches=8, sleep_lr_scale=0.5,
+                                   consolidators=synaptic, device=device)
+            if rl is not None:
+                print(f"  {variant}/s{seed} sleep before task {t_idx + 1}: "
+                      f"replay_loss={rl:.4f}", flush=True)
         model.train()
         for _ in range(epochs_per_task):
             for x, y in dl:
@@ -476,6 +503,8 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                             c.capture(p)
                             if t_idx >= 1:   # protect once a past exists
                                 p.add_(c.pull(p))
+                if replay_buf is not None:
+                    replay_buf.add_batch(x, y)   # bank current task for sleep
                 if stage_counter is not None:
                     stage_counter[opt.current_state] += 1
         if fisher is not None:

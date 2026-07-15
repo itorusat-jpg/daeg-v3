@@ -14,6 +14,14 @@ THREE PRODUCTS, one codebase:
                 Lion/Muon/AdamW/...). Speed on par, accuracy up.
   3. SYNAPTIC — SynapticConsolidator: redundancy-based memory that wins on
                 learning + not-forgetting (continual retention champion).
+                v4 "спящий синапс": tag-and-capture awake (SynapticConsolidator)
+                + hippocampal replay asleep (ReplayBuffer / sleep_consolidate).
+
+Optional additions (opt-in, judged on merit — "ничего лишнего не бывает"):
+  * replay (daeg.replay)          — sleep-phase experience replay, in-core for
+                                    the synaptic_replay / symbiosis2 profiles.
+  * NeuroplasticModulator         — bio gradient shaping, each term its own flag
+                                    (surround-suppression isolated as risky).
 
 Support layers: ResonantDAEG (context/preserve), PsycheHypernetwork (cognition),
 MetaAutoTuner, DAEGMemory.
@@ -26,8 +34,12 @@ from daeg.core     import DAEGOptimizer
 from daeg.hybrid    import AdamWithDAEGModulation, HybridLRScheduler
 from daeg.modulated import DAEGModulated
 
-# ── 3. SYNAPTIC ──────────────────────────────────────────────────────────────
+# ── 3. SYNAPTIC (+ v4 replay-sleep) ──────────────────────────────────────────
 from daeg.synaptic  import SynapticConsolidator
+from daeg.replay    import ReplayBuffer, sleep_consolidate
+
+# ── optional additions (opt-in) ──────────────────────────────────────────────
+from daeg.neuroplastic import NeuroplasticModulator
 
 # ── support layers ───────────────────────────────────────────────────────────
 from daeg.resonant      import ResonantDAEG
@@ -38,7 +50,7 @@ from daeg.memory        import DAEGMemory
 from daeg.configs       import CONFIG_DEFAULT, CONFIG_MASTER
 from daeg._constants    import PHI, PHI_INV, PHI_SQ
 
-__version__ = "3.0.0-rc"   # v3 detector + v4 (LAZY/spiral/synaptic) + v5/v6 opt-in
+__version__ = "4.0.0-rc"   # v4 "спящий синапс": replay-sleep in-core + neuroplastic opt-in
 __author__  = "Pavlov Kirill Leonidovich"
 __email__   = "itorusat@gmail.com"
 
@@ -49,8 +61,12 @@ __all__ = [
     "AdamWithDAEGModulation",
     "HybridLRScheduler",
     "DAEGModulated",
-    # 3. SYNAPTIC
+    # 3. SYNAPTIC (+ v4 replay-sleep)
     "SynapticConsolidator",
+    "ReplayBuffer",
+    "sleep_consolidate",
+    # optional additions (opt-in)
+    "NeuroplasticModulator",
     # support
     "ResonantDAEG",
     "ResonantDAEGPure",

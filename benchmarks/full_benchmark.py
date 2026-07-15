@@ -237,6 +237,12 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
     m = lr_mult
     if name == "adam":
         return torch.optim.Adam(params, lr=1e-3 * m), None
+    if name == "neuroplastic":
+        # v4 optional addition: Adam + full neuroplastic gradient shaping
+        # (self-inhibition + surround-suppression + top-down + plasticity).
+        # The isolated risk-test of the bio grad terms on single-task accuracy;
+        # the NeuroplasticModulator is attached in run_one.
+        return torch.optim.Adam(params, lr=1e-3 * m), None
     if name == "daeg_alchemy":
         # scheduler attached in run_one (needs the optimizer instance)
         from daeg import AdamWithDAEGModulation
@@ -388,6 +394,12 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
         # v6 rhythm layer: breathe the LR on a Fibonacci-scaled Pi-wave
         from daeg.rhythm import RhythmScheduler
         sched = RhythmScheduler(opt, total_steps)
+    neuro = None
+    if optimizer_name == "neuroplastic":
+        from daeg.neuroplastic import NeuroplasticModulator
+        neuro = NeuroplasticModulator(self_inhibition=True,
+                                      surround_suppression=True,
+                                      top_down=True, plasticity=True)
     # v3: state telemetry for EVERY daeg optimizer -- the live check of the
     # detector recalibration (v2.3 sat in INIT 41% of long runs)
     if hasattr(opt, "current_state") or pure is not None:
@@ -418,6 +430,13 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
                     if p.grad is not None:
                         p.grad = pure.modulate_gradient(
                             p.grad, probs, float(loss), rhythm, id(p))
+            if neuro is not None:
+                _params = list(model.parameters())
+                _grads = [p.grad for p in _params]
+                for p, g in zip(_params, neuro.modulate(_params, _grads,
+                                                         loss.item())):
+                    if g is not None:
+                        p.grad = g
             opt.step()
             if sched is not None:
                 sched.step()
