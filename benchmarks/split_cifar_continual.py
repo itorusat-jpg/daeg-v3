@@ -187,11 +187,16 @@ def make_variant(name: str, model: nn.Module):
         return opt
     if name == "omnis":
         # the assembly test (corpus operator A(+)B = A + B + phi*(A(x)B)):
-        # mechanisms that may be weak alone can work as a whole -- breath
-        # (touch + live proportions) + golden continuum balance + the
-        # alchemy lr stages, all on one optimizer
+        # mechanisms weak alone may work as a whole. v6 upgrade (Kirill
+        # 2026-07): assemble golden continuum balance + the full v6 psyche
+        # (soft transitions + context reflection + generative balance +
+        # fool_reset) on one optimizer -> a real verdict on the assembly.
         opt = AblatedDAEG(model.parameters(), lr=1e-3)
         _goldbal_wrap(opt.continuum)
+        opt.state_manager.soft_transitions = True
+        opt.state_manager.context_reflect = True
+        opt.state_manager.generative_balance = True
+        opt.state_manager.fool_reset = True
         return opt
     if name == "ladder":
         # phi-staggered periods, partial: of the two accessible timescales
