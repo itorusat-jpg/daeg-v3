@@ -9,6 +9,11 @@ class DAEGMetrics:
     def __init__(self, lambda_conf=0.7, epsilon=1e-8):
         self.lambda_conf = lambda_conf
         self.epsilon = epsilon
+        # de-waste: c_ent/c_marg depend ONLY on probs, and PURE passes the SAME
+        # probs object for every parameter within a step (full_benchmark.py) ->
+        # compute the probs-only base once per step, reuse it. Byte-identical.
+        self._cache_probs = None
+        self._cache_base = None
 
     def calculate_entropy_confidence(self, probs):
         """
@@ -41,12 +46,17 @@ class DAEGMetrics:
         Combines predictive entropy with a gradient-based uncertainty correction.
         C_t = E[Confidence] + 0.5 * Tr(Covariance_Correction)
         """
-        c_ent = self.calculate_entropy_confidence(probs)
-        c_marg = self.calculate_marginal_confidence(probs)
-        
-        # Base hybrid confidence
-        base_conf = (self.lambda_conf * c_ent) + ((1 - self.lambda_conf) * c_marg)
-        
+        # probs-only base: reuse across parameters of the same step (same probs
+        # object) instead of recomputing entropy + top-2 every call.
+        if probs is self._cache_probs and self._cache_base is not None:
+            base_conf = self._cache_base
+        else:
+            c_ent = self.calculate_entropy_confidence(probs)
+            c_marg = self.calculate_marginal_confidence(probs)
+            base_conf = (self.lambda_conf * c_ent) + ((1 - self.lambda_conf) * c_marg)
+            self._cache_probs = probs
+            self._cache_base = base_conf
+
         # Bayesian correction: if gradient norm is high, uncertainty is higher
         # This simulates the Trace of the Covariance matrix in Bayesian Neural Networks
         if grad_norm is not None:

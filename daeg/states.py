@@ -29,7 +29,7 @@ class DAEGState:
     def __init__(self, theta_pride=0.8, theta_fool=0.3, epsilon_loss=0.01,
                  generative_balance=False, fool_reset=False,
                  conf_resonance=0.92, context_reflect=False,
-                 soft_transitions=False):
+                 soft_transitions=False, dwell_min=2):
         self.theta_pride = theta_pride
         self.theta_fool = theta_fool
         self.epsilon_loss = epsilon_loss
@@ -67,7 +67,11 @@ class DAEGState:
         # by enforcing a minimum number of steps before a state transition is allowed.
         # min_dwell = phi (≈1.618) rounded up to 2 steps — the smallest meaningful
         # dwell consistent with the Golden Ratio's temporal identity.
-        self._dwell_min   = 2          # minimum steps before state can change
+        # Configurable (default 2 = unchanged behaviour): the knob for Kirill's
+        # "machine-native state rhythm" experiment — a machine has no chemical
+        # latency, so it MAY traverse states faster (dwell 0/1) without losing
+        # meaning. Whether faster keeps accuracy is measured, not assumed.
+        self._dwell_min   = dwell_min  # minimum steps before state can change
         self._dwell_count = 0          # steps spent in current_state
         self._pending_state = None     # state queued but not yet activated
 

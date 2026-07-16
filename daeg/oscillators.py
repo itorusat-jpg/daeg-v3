@@ -51,14 +51,11 @@ class PhiOscillator:
         """
         Returns the current resonance and the dominant frequency.
         """
-        # Simplified resonance calculation: 
-        # How well the input signal matches the phi-frequencies
-        res_scores = []
-        for omega in self.frequencies:
-            res = np.abs(np.cos(2 * np.pi * omega * t + input_signal))
-            res_scores.append(res)
-        
-        best_idx = np.argmax(res_scores)
+        # Resonance: how well the input signal matches each phi-frequency.
+        # Vectorised over all frequencies (identical to the per-omega loop —
+        # same values, same argmax — just without the Python loop / list build).
+        res_scores = np.abs(np.cos(2 * np.pi * self.frequencies * t + input_signal))
+        best_idx = int(np.argmax(res_scores))
         return self.frequencies[best_idx], res_scores[best_idx]
 
 # Fixing a small bug in the generator to ensure it's clean
