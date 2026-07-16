@@ -144,6 +144,26 @@ dead variants or the WORST learner sets the comparison level.)
   ("Adam's price, higher finish"), NOT generalization. PURE and HYBRID are
   different products on different axes.
 
+### Honest EWC baseline (λ-swept) — retention now beats the FIELD (2026-07-17)
+
+split-CIFAR-100, 10 tasks, seeds 0-2, `mean_final_acc_ti` (`daeg_s5/ewc100_*`):
+
+| EWC λ | 1 | 10 | **100** | 1000 |
+|---|---|---|---|---|
+| mean | 0.1382 | 0.1740 | **0.1866 (peak)** | 0.1623 (over-tightened) |
+
+- The λ-curve is a proper dome → the sweep is closed; **best honest EWC = 0.1866.**
+- **hybrid_synaptic 0.3041 = 1.63× the best EWC** (every seed above every seed),
+  with EWC's main hyperparameter swept and ours at defaults. The retention claim
+  is now vs the field's standard mechanism, not vs naive Adam (which was 0.1253;
+  EWC λ=100 = 1.49× Adam, i.e. the baseline itself works honestly).
+- **Found via this sweep**: λ was silently absent from `FisherMemory.get_penalty`
+  (λ=1/10/100 returned byte-identical results under determinism). Fixed 2026-07-17;
+  default λ=1 is bit-identical to old behavior, so all historical daeg_fisher/
+  arbiter/breath/omnis numbers remain valid — now labeled "λ≡1". Their old verdict
+  "Fisher earns no retention" was measured at one arbitrary pull strength; at
+  λ=100 the same mechanism earns +6.1pp over Adam.
+
 ### Standing caveat on every Muon comparison
 
 Our `muon` baseline is **non-canonical** (first layer + head go through Muon;
