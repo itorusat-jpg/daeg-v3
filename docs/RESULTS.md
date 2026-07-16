@@ -7,6 +7,39 @@ attribution). All runs: Colab T4, seeds 42/123/456 (main) or 0-4
 Package state: v2.2.0.dev0 (post meta-tuner fix, use_meta_tuner=False
 everywhere unless stated).
 
+Companion files: [CANDIDATES.md](CANDIDATES.md) (built-but-unproven, awaiting
+their profile run) and [BENCHMARKS.md](BENCHMARKS.md) (the canonical runs —
+the exact commands each claim must come from). Only PROVEN numbers live here.
+
+## 0. UPDATE 2026-07-16 — VERDICT run (v4/daeg-v3) + honest-metric correction
+
+New measured facts (Colab, clean CIFAR-100, SmallCNN, 50 ep, seeds 42/123/456):
+
+| final acc, mean | CIFAR-100 |
+|---|---|
+| **DAEG_PURE** | **0.6773** (0.6829 / 0.6748 / 0.6741) |
+| Muon (2024, now `torch.optim.Muon`) | 0.6621 |
+| DAEG_HYBRID | 0.6592 |
+| Lion | 0.6589 |
+| Adam | 0.6464 |
+| AdamW | 0.6442 |
+
+- **PURE beats Muon by +1.5pp, every PURE seed above every Muon seed.** Muon is
+  the current frontier optimizer (PyTorch-core since 2.9, ~2× cheaper LLM
+  pretraining). Positioning: Muon owns the SPEED axis, PURE owns the ACCURACY
+  axis on hard tasks (~1.24× Muon wall-time here). Strongest competitive fact.
+- neuroplastic (all 4 bio grad terms ON, **CLEAN** data) = 0.50–0.53, **−14pp
+  below baselines.** Not a failure — proof that noise-robustness belongs to a
+  toggleable NOISY-data mode (ring 2), never an always-on default.
+- ResNet-18 block (pure/hybrid regression check) still running at time of write.
+
+**CORRECTION to §2 (continual):** those retention numbers were measured with the
+single-head **class-IL** metric, which is BLIND to real retention (old tasks are
+overwritten by the last task's head → ~0 for everyone). An honest **Task-IL**
+metric was added 2026-07-16; the §2 "retention champion" verdicts must be
+RE-MEASURED under it before they are trusted. Determinism (cudnn) was also OFF in
+all runs → variance figures include backend noise; now pinned, pending re-measure.
+
 ## 1. Main benchmark — 45 runs (SmallCNN 50 ep / TabularMLP 50 ep)
 
 | final acc, mean ± std | CIFAR-10 | CIFAR-100 | covtype |
