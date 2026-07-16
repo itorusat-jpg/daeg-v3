@@ -447,7 +447,8 @@ def _accuracy_masked(model, loader, classes, device) -> float:
 
 
 def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
-            dataset="cifar10", num_workers=0, model_kind="tinycnn"):
+            dataset="cifar10", num_workers=0, model_kind="tinycnn",
+            replay_capacity=64, replay_batches=8, dwell=None):
     torch.manual_seed(seed)
     np.random.seed(seed)
     # determinism: pin cudnn so seed-variance reflects the optimizer, not the
@@ -460,6 +461,12 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     model = (_make_resnet18(n_cls) if model_kind == "resnet18"
              else TinyCNN(n_cls)).to(device)
     opt = make_variant(variant, model)
+    # machine-native state rhythm experiment (Kirill): override dwell-time.
+    # None = default (2, unchanged); 0/1 = states flow faster.
+    if dwell is not None:
+        _sm = getattr(opt, "state_manager", None)
+        if _sm is not None:
+            _sm._dwell_min = dwell
     criterion = nn.CrossEntropyLoss()
     test_loaders = [DataLoader(s, batch_size=512) for s in test_subsets]
 
@@ -483,7 +490,8 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     # old data offline (recovers eroded accuracy + re-strengthens synaptic
     # tags). Flagship, in-core for synaptic_replay / symbiosis2.
     _replay = variant in ("synaptic_replay", "symbiosis2")
-    replay_buf = ReplayBuffer(capacity=64, seed=seed) if _replay else None
+    replay_buf = (ReplayBuffer(capacity=replay_capacity, seed=seed)
+                  if _replay else None)
     # v4 telemetry: watch which states actually live across task switches --
     # LAZY (pride's shadow) and the curiosity<->surprise spiral live here.
     stage_counter = Counter() if hasattr(opt, "current_state") else None
@@ -505,7 +513,7 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
         # re-strengthen synaptic tags. Buffer holds only tasks 0..t_idx-1.
         if replay_buf is not None and t_idx >= 1:
             rl = sleep_consolidate(model, criterion, opt, replay_buf,
-                                   n_batches=8, sleep_lr_scale=0.5,
+                                   n_batches=replay_batches, sleep_lr_scale=0.5,
                                    consolidators=synaptic, device=device)
             if rl is not None:
                 print(f"  {variant}/s{seed} sleep before task {t_idx + 1}: "
@@ -645,6 +653,16 @@ def main():
                     default="tinycnn",
                     help="backbone: tinycnn (fast, default) or resnet18 "
                          "(real backbone -- prove retention holds off a toy net)")
+    ap.add_argument("--replay-capacity", type=int, default=64,
+                    help="replay buffer size (synaptic_replay/symbiosis2). "
+                         "Default 64 was starved for 90 classes -- sweep "
+                         "256/512/2000 to give replay a fair budget.")
+    ap.add_argument("--replay-batches", type=int, default=8,
+                    help="sleep-phase replay steps per task boundary (default 8).")
+    ap.add_argument("--dwell", type=int, default=None,
+                    help="state-rhythm experiment: min steps a state holds "
+                         "before it may change. Default (unset)=2; try 0/1 for "
+                         "machine-speed state flow. Separate --results-dir per value.")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
 
@@ -678,7 +696,8 @@ def main():
             r = run_one(variant, seed, args.epochs_per_task, args.batch,
                         args.data_dir, device, args.smoke,
                         dataset=args.dataset, num_workers=args.num_workers,
-                        model_kind=args.model)
+                        model_kind=args.model, replay_capacity=args.replay_capacity,
+                        replay_batches=args.replay_batches, dwell=args.dwell)
             for i in range(len(TASKS)):
                 _append(detail_csv,
                         ["dataset", "variant", "seed", "task", "acc_after",
