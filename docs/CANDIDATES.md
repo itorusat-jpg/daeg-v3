@@ -13,18 +13,22 @@ other-sphere / own-model track. A ring-2 that proves broadly useful migrates in.
 
 | Candidate | What it is | Sphere / profile | Proof run (must win) | Status |
 |---|---|---|---|---|
-| `neuroplastic=True` | grad denoise + novelty amplify, state-gated | noisy / weak-signal (medicine, defense sensors) | `--label-noise 0.2` ДО/ПОСЛЕ vs plain hybrid | UNRUN. Baseline known: on CLEAN data it LOSES −14pp, so it MUST win on noise to justify the mode |
-| `synaptic=True` | tag-and-capture retention pull | continual / learn-without-forgetting | continual **Task-IL** ДО/ПОСЛЕ | UNRUN |
-| both modes | compose | mixed | both profiles | UNRUN |
+| `neuroplastic=True` | grad denoise + novelty amplify, state-gated | noisy / weak-signal (medicine, defense sensors) | `--label-noise 0.2` ДО/ПОСЛЕ vs plain hybrid | ❌ **RAN 2026-07-16 — FAILED its own profile.** 0.5824 vs 0.5830 plain hybrid (seeds mixed) = zero gain; −14pp on clean. **Stays OFF.** Last check: per-term (below) |
+| `daeg_hybrid_neuro_si` / `_sur` | the two terms ALONE | noise | `--label-noise 0.2` | UNRUN — hypothesis from the mechanism: self_inhibition DAMPS while surround AMPLIFIES, so they may be CANCELLING; alone one may win. Closes the psilocybin question either way |
+| `synaptic=True` (HYBRID's own mode) | tag-and-capture retention pull | continual / learn-without-forgetting | continual **Task-IL** ДО/ПОСЛЕ (`hybrid` vs `hybrid_synaptic` variants) | UNRUN — but the MECHANISM is proven (2.21× Adam, see RESULTS §0b); this measures the shipped MODE |
+| both modes | compose | mixed | both profiles | UNRUN (low priority — neuro half is dead) |
 
 ## Mechanisms awaiting an HONEST re-measure (old verdict was on a blind ruler)
 
-| Candidate | Old (blind class-IL) claim | Honest re-measure | Status |
+**✓ ALL RE-MEASURED 2026-07-16 — verdicts in [RESULTS.md](RESULTS.md) §0b.**
+
+| Candidate | Old (blind class-IL) claim | Honest Task-IL verdict | Status |
 |---|---|---|---|
-| synaptic mechanism | "2.18× retention" | continual **Task-IL** (added 2026-07-16) | must re-run; old number invalid as retention |
-| replay / sleep | "no gain" (RETRACTED) | Task-IL **and** a fair buffer (was 64 for 90 classes; sweep 256/512/2000) | UNRUN — was double-handicapped |
-| resonant | "zero forgetting" | Task-IL; and its real sphere is zero-regression (regulated) | re-run |
-| daeg_full / fisher continual | "retention champion / no gain" | Task-IL | re-run |
+| synaptic mechanism | "2.18× retention" | **0.2770 = 2.21× Adam, 2.0× daeg_full**, every seed | ✅ **PROVEN** → promoted to RESULTS §0b |
+| replay / sleep | "no gain" (RETRACTED) | buffer 64 → 0.2717 (starved); **2000 → 0.2877, +1.07pp over synaptic, 3/3 seeds**. Ceiling: only ~1950 batches are ever banked, so 2000 = "everything" | ✅ **HELPS, at a fair buffer.** Ring-2 sphere function (stream retention). Remaining lever: `--replay-batches` (8 → sweep) |
+| resonant | "zero forgetting" | 0.1404 — barely above Adam (0.1253), far below synaptic | ❌ not a retention champion; its only case stays zero-regression (regulated), unproven |
+| daeg_full (core) | "retention champion +53%" | 0.1393 = **only +1.4pp over Adam** | ❌ **SUPERSEDED** — the core is NOT the retention source; synaptic is |
+| state rhythm (`--dwell`) | — (new) | dwell 2 → 0.1393; dwell 0/1 → 0.1253, 3/3 worse | ❌ faster flow COSTS retention; dwell earns its keep. Accuracy-profile question still open |
 
 ## Ring 2/3 — sphere functions & open items
 

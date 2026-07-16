@@ -36,9 +36,58 @@ New measured facts (Colab, clean CIFAR-100, SmallCNN, 50 ep, seeds 42/123/456):
 **CORRECTION to §2 (continual):** those retention numbers were measured with the
 single-head **class-IL** metric, which is BLIND to real retention (old tasks are
 overwritten by the last task's head → ~0 for everyone). An honest **Task-IL**
-metric was added 2026-07-16; the §2 "retention champion" verdicts must be
-RE-MEASURED under it before they are trusted. Determinism (cudnn) was also OFF in
-all runs → variance figures include backend noise; now pinned, pending re-measure.
+metric was added 2026-07-16 — see §0b for the RE-MEASURED verdicts, which
+**overturn §2's attribution**. Determinism (cudnn) was also OFF in all runs →
+variance figures include backend noise; now pinned, pending re-measure.
+
+## 0b. RE-MEASURED 2026-07-16 on the HONEST metric (Task-IL) — supersedes §2/§3
+
+### Retention (split-CIFAR-100, 10 tasks, 3 seeds, `mean_final_acc_ti`)
+
+| variant | seeds | mean |
+|---|---|---|
+| **synaptic** | 0.2730 / 0.2716 / 0.2863 | **0.2770** |
+| synaptic_replay (buffer 2000) | 0.2821 / 0.2830 / 0.2980 | **0.2877** |
+| resonant | 0.1327 / 0.1370 / 0.1514 | 0.1404 |
+| daeg_full (core) | 0.1315 / 0.1434 / 0.1430 | 0.1393 |
+| Adam | 0.1000 / 0.1325 / 0.1435 | 0.1253 |
+
+- **synaptic = 2.21× Adam and 2.0× daeg_full**, every seed above every seed of
+  both. Retention is REAL and it belongs to **synaptic — not to the DAEG core**.
+- **§2 SUPERSEDED:** "daeg_full = retention champion, +53% over Adam" (CIFAR-10,
+  class-IL) does NOT replicate: the core gives only +1.4pp over Adam here.
+- **replay was STARVED, not broken.** Buffer 64 → 0.2717 (worse than plain
+  synaptic); 256 → 0.2783; 512 → 0.2787; **2000 → 0.2877** (+1.07pp over
+  synaptic, 3/3 seeds). Ceiling reached: capacity 5000 gives byte-identical
+  numbers because only ~1950 batches are ever banked (10 tasks × 195) — at 2000
+  the buffer already holds EVERYTHING. Remaining lever is `--replay-batches` (8).
+- **State rhythm:** daeg_full at dwell 2 → 0.1393; at dwell 0 and 1 → 0.1253
+  (3/3 seeds worse). Faster state flow COSTS retention; the anti-thrash dwell
+  earns its keep. (dwell 0≡1 by construction: the counter hits 1 before the check.)
+
+### Label noise (CIFAR-100, 20% corrupted, 30 ep, 3 seeds) — §3 OVERTURNED
+
+| optimizer | seeds | mean | time |
+|---|---|---|---|
+| **DAEG_HYBRID** | 0.5919 / 0.5773 / 0.5797 | **0.5830** | 1370s |
+| DAEG_HYBRID + neuro mode | 0.5775 / 0.5847 / 0.5850 | 0.5824 | 1455s |
+| Adam | 0.5623 / 0.5424 / 0.5715 | 0.5587 | 1327s |
+
+- **HYBRID beats Adam by +2.4pp on dirty labels**; the worst HYBRID seed (0.5773)
+  is above the best Adam seed (0.5715) — clean separation.
+- **§3 OVERTURNED:** "label noise: parity, slogan retired" was measured on
+  CIFAR-10. On CIFAR-100 @ 20% noise HYBRID wins decisively → **the "better on
+  dirty data" claim is REINSTATED, and it belongs to plain HYBRID — no add-on.**
+- **neuro mode earns nothing on its OWN native profile** (0.5824 ≈ 0.5830, seeds
+  mixed). −14pp on clean + zero on noise → stays OFF. (Its seed-spread is tighter
+  — 0.0035 vs 0.0064 — but 3 seeds is too few to claim variance; not claimed.)
+
+### Product shape (measured, both axes)
+- **HYBRID = Adam's speed + better-than-Adam accuracy.** Overhead +2–3%
+  (2124s vs 2089s clean; 1370s vs 1327s noisy) — it is Adam plus one scalar.
+  Accuracy +1.3pp clean, **+2.4pp noisy**. Caveat: −0.3pp behind Muon on clean.
+- **PURE = maximum accuracy** (0.6773 > Muon 0.6621, every seed) at **+24%** time.
+- Muon costs +7% time and is UNTESTED on noise — the open question.
 
 ## 1. Main benchmark — 45 runs (SmallCNN 50 ep / TabularMLP 50 ep)
 

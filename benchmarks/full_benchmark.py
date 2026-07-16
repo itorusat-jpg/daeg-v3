@@ -291,6 +291,20 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
             neuroplastic=name in ("daeg_hybrid_neuro", "daeg_hybrid_modes"),
             synaptic=name in ("daeg_hybrid_synaptic", "daeg_hybrid_modes"),
         ), None
+    if name in ("daeg_hybrid_neuro_si", "daeg_hybrid_neuro_sur"):
+        # Per-TERM split of the neuro mode. Measured 2026-07-16: the combined
+        # mode (self_inhibition + surround) gained NOTHING on its native noise
+        # profile (0.5824 vs 0.5830 plain hybrid). Hypothesis from the mechanism,
+        # not from fishing: the two terms OPPOSE each other -- self_inhibition
+        # DAMPS the gradient, surround AMPLIFIES it -- so they may be cancelling.
+        # Alone, one may win. This closes the psilocybin question either way.
+        from daeg import AdamWithDAEGModulation
+        return AdamWithDAEGModulation(
+            params, lr=1e-3, use_meta_tuner=False,
+            neuroplastic=dict(
+                self_inhibition=name == "daeg_hybrid_neuro_si",
+                surround_suppression=name == "daeg_hybrid_neuro_sur"),
+        ), None
     if name in ("daeg_balance_flow", "daeg_fool_reset"):
         # v5 (opt-in) on the HYBRID engine, tested on their NATIVE profile:
         # long single-task training (BALANCE-dominant, plateaus where a warm

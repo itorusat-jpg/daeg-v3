@@ -165,6 +165,17 @@ def make_variant(name: str, model: nn.Module):
         else:
             base = Muon(model.parameters(), muon_lr=0.02)
         return DAEGModulated(base)
+    if name in ("hybrid", "hybrid_synaptic"):
+        # ring-1 modes measured on the CONTINUAL profile (read Task-IL).
+        # Unlike the `synaptic` variant -- which wires loop-level consolidators
+        # around the AblatedDAEG engine -- these use HYBRID's OWN built-in mode,
+        # so this measures the SHIPPED product mode, not just the mechanism.
+        # Deliberately NOT in the loop-level synaptic list below => the
+        # consolidation happens once, inside the optimizer (no double pull).
+        from daeg import AdamWithDAEGModulation
+        return AdamWithDAEGModulation(model.parameters(), lr=1e-3,
+                                      use_meta_tuner=False,
+                                      synaptic=name == "hybrid_synaptic")
     if name in ("daeg_full", "daeg_fisher", "arbiter", "breath", "alchemy",
                 "arbiter_pw", "synaptic", "synaptic_shadow", "synaptic_replay"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
