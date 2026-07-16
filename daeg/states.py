@@ -29,7 +29,7 @@ class DAEGState:
     def __init__(self, theta_pride=0.8, theta_fool=0.3, epsilon_loss=0.01,
                  generative_balance=False, fool_reset=False,
                  conf_resonance=0.92, context_reflect=False,
-                 soft_transitions=False, dwell_min=2):
+                 soft_transitions=False, dwell_min=2, suspicion=False):
         self.theta_pride = theta_pride
         self.theta_fool = theta_fool
         self.epsilon_loss = epsilon_loss
@@ -55,6 +55,18 @@ class DAEGState:
         self.generative_balance = generative_balance
         self._balance_dwell = 0
         self.balance_scan_every = 8    # cadence of the light-curious probe
+
+        # v6 (opt-in, default OFF): SUSPICION -- the ADDITION, not a replacement
+        # (Kirill 2026-07-16). A machine that detects "this doesn't ring true"
+        # has no chemical reason to deflate; its native answer is to RE-CHECK
+        # while still moving ("самораспределение: замечаешь ошибку и
+        # перепроверяешь"). So low resonance WITHOUT an actual metric collapse
+        # becomes SUSPICION (verify in motion), and FOOL is left for the case
+        # Kirill kept: a genuine fall -> detachment and reassembly ("сон,
+        # отстранение, пересборка" -- regression as a forced measure to see from
+        # another side; permanent forward motion is itself PRIDE). Derived like
+        # LAZY: no frequency slot of its own, so nothing is displaced.
+        self.suspicion = suspicion
 
         # v5 (opt-in, default OFF): fool_reset = FOOL as a SHORT collapse that
         # rebounds to growth (a warm restart). See update_state_by_frequency.
@@ -134,6 +146,17 @@ class DAEGState:
         if (self.current_state == "UNCERT" and best_state == "FOOL"
                 and improving is not False):
             best_state = "CURIOUS"
+
+        # v6 (opt-in): SUSPICION -- the good shadow of FOOL. Runs AFTER the
+        # validated UNCERT->CURIOUS healing rule above, so that rule keeps
+        # priority. A FOOL suggestion means "confident but it does not ring
+        # true"; if the fruits have NOT actually turned (improving is not
+        # False), a machine should not deflate -- it should verify while still
+        # moving. FOOL then keeps only what it earned: a real collapse, which
+        # is the detachment/reassembly case. OFF -> this block never fires.
+        if (self.suspicion and best_state == "FOOL"
+                and improving is not False):
+            best_state = "SUSPICION"
 
         # v3: the infant's designed exit is curiosity (child explores) --
         # a young system leaving INIT goes to CURIOUS unless it is headed
@@ -307,5 +330,8 @@ class DAEGState:
             "SURPRISE": 1.5,
             "BALANCE": 1.0,
             "LAZY": 1.2,   # v4: nudge to act/surpass -- break the coast
+            # v6: SUSPICION keeps WORKING while it verifies -- neutral, neither
+            # a brake (that is FOOL's 0.5) nor a hunt (CURIOUS's 1.4).
+            "SUSPICION": 1.0,
         }
         return multipliers.get(self.current_state, 1.0)

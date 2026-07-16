@@ -305,6 +305,14 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
                 self_inhibition=name == "daeg_hybrid_neuro_si",
                 surround_suppression=name == "daeg_hybrid_neuro_sur"),
         ), None
+    if name == "daeg_suspicion":
+        # v6 (opt-in): SUSPICION added ALONGSIDE fool (nothing displaced).
+        # Low resonance without an actual collapse -> verify in motion instead
+        # of deflating; FOOL keeps only the earned fall (detachment/reassembly).
+        from daeg import AdamWithDAEGModulation
+        opt = AdamWithDAEGModulation(params, lr=1e-3 * m, use_meta_tuner=False)
+        opt.state_manager.suspicion = True
+        return opt, None
     if name in ("daeg_balance_flow", "daeg_fool_reset"):
         # v5 (opt-in) on the HYBRID engine, tested on their NATIVE profile:
         # long single-task training (BALANCE-dominant, plateaus where a warm

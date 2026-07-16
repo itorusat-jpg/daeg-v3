@@ -83,6 +83,11 @@ STATE_DAMPING = {
     "LAZY": 0.96,      # v4: laziness = the coasting step that vanishes. Do NOT
                        # add restraint on top -- keep the step alive, act now
                        # ("сразу действовать", не откладывать).
+    "SUSPICION": 0.85,  # v6 (opt-in): the good shadow of FOOL. Guard up but
+                        # STILL MOVING -- between UNCERT's 0.75 (hold back) and
+                        # CURIOUS's 0.92 (open hunt). Emphatically NOT FOOL's
+                        # 0.15 near-freeze: freezing when deceived is a human
+                        # emotional reflex; a machine just re-checks and walks on.
 }
 
 
