@@ -109,6 +109,7 @@ class AdamWithDAEGModulation(Optimizer):
         amsgrad=False,
         debug=False,
         use_meta_tuner=False,
+        neuroplastic=False,
     ):
         if lr < 0.0:
             raise ValueError(f"Invalid learning rate: {lr}")
@@ -148,6 +149,21 @@ class AdamWithDAEGModulation(Optimizer):
             )
         else:
             self.meta_tuner = None
+
+        # ── Neuroplastic gradient-shaping MODE (ring 1, opt-in, default OFF) ─────
+        # The noise-robustness mode: reshapes .grad BEFORE Adam's moments --
+        # self-inhibition denoises small gradients, surround amplifies a
+        # genuinely novel one (weak-signal detection). Native profile: noisy /
+        # weak-signal data (medicine, defense sensors). Coupled to the psyche in
+        # step(): novelty gain leans in during CURIOUS/SURPRISE, backs off in
+        # CONF/BALANCE. OFF => the Adam path is byte-for-byte unchanged.
+        self._neuro = None
+        if neuroplastic:
+            from daeg.neuroplastic import NeuroplasticModulator
+            nk = (neuroplastic if isinstance(neuroplastic, dict)
+                  else dict(self_inhibition=True, surround_suppression=True))
+            self._neuro = NeuroplasticModulator(**nk)
+            self._neuro_base_gamma = self._neuro.gamma
 
         # rubber damping state (relative-anomaly pattern, mirrors PURE auto-rubber)
         self.lam_r_base = 0.5
@@ -321,6 +337,25 @@ class AdamWithDAEGModulation(Optimizer):
                 self._step_count, self.current_state, self.alpha, self.beta,
                 self.confidence, self.g_daeg,
             )
+
+        # ── 4c. Neuroplastic gradient shaping (opt-in mode, state-aware) ────────
+        # Reshape .grad before Adam consumes it. State coupling: amplify the
+        # novelty (surround) term while exploring, calm it while exploiting a
+        # find. self._neuro is None by default -> this block is skipped entirely.
+        if self._neuro is not None:
+            if self.current_state in ("CURIOUS", "SURPRISE"):
+                self._neuro.gamma = self._neuro_base_gamma * 1.5
+            elif self.current_state in ("CONF", "BALANCE"):
+                self._neuro.gamma = self._neuro_base_gamma * 0.7
+            else:
+                self._neuro.gamma = self._neuro_base_gamma
+            _ps = [p for g in self.param_groups for p in g["params"]
+                   if p.grad is not None]
+            _loss_f = float(loss.item()) if loss is not None else 0.0
+            for _p, _gm in zip(_ps, self._neuro.modulate(
+                    _ps, [p.grad for p in _ps], _loss_f)):
+                if _gm is not None:
+                    _p.grad = _gm
 
         # ── 5. Standard Adam moments, then apply the exact update rule:
         #        W = W - lr * g_daeg * m / (sqrt(v) + eps)
