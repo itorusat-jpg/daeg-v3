@@ -62,6 +62,25 @@ def _zeropower_via_newtonschulz5(G, steps=5, eps=1e-7):
     return X.to(G.dtype)
 
 
+def muon_param_groups(model):
+    """Canonical Muon split (Keller Jordan's recipe): HIDDEN matrix params go
+    through Muon; the FIRST layer, the LAST layer (head) and every 1D param
+    (biases, norm scales) go through AdamW.
+
+    First/last are identified by parameter order, which matches layer order in
+    our sequential CNNs. Returns param_groups ready for Muon(...)."""
+    mats = [p for p in model.parameters() if p.ndim >= 2]
+    if len(mats) < 3:
+        raise ValueError("canonical Muon needs at least one hidden matrix "
+                         f"layer, model has only {len(mats)} matrix params")
+    first, last = mats[0], mats[-1]
+    muon = [p for p in mats if p is not first and p is not last]
+    adamw = [p for p in model.parameters()
+             if p is first or p is last or p.ndim < 2]
+    return [{"params": muon, "use_muon": True},
+            {"params": adamw, "use_muon": False}]
+
+
 class Muon(torch.optim.Optimizer):
     """Muon -- momentum orthogonalized by Newton-Schulz for matrix params
     (ndim>=2; conv weights flattened to (out, -1)), AdamW fallback for 1D
@@ -69,7 +88,13 @@ class Muon(torch.optim.Optimizer):
 
     NOTE (honest): Muon is LR-sensitive. These defaults are reasonable but NOT
     per-task tuned -- a fully fair comparison should sweep muon_lr, else Muon
-    is under-served (as unfair to it as comparing only to a weak Adam)."""
+    is under-served (as unfair to it as comparing only to a weak Adam).
+
+    Routing: if a param group carries an explicit "use_muon" flag, it wins
+    (canonical recipe -- see muon_param_groups). Without the flag, the legacy
+    heuristic applies: every ndim>=2 param goes through Muon, INCLUDING the
+    first layer and the head, which the author's recipe assigns to AdamW.
+    Old 'muon' numbers were measured in that non-canonical configuration."""
 
     def __init__(self, params, muon_lr=0.02, momentum=0.95, adam_lr=3e-4,
                  betas=(0.9, 0.95), weight_decay=1e-2, ns_steps=5):
@@ -86,12 +111,15 @@ class Muon(torch.optim.Optimizer):
         for group in self.param_groups:
             wd = group["weight_decay"]
             mom = group["momentum"]
+            use_muon = group.get("use_muon")   # None = legacy ndim heuristic
             for p in group["params"]:
                 if p.grad is None:
                     continue
                 g = p.grad
                 state = self.state[p]
-                if p.ndim >= 2:
+                takes_muon = (use_muon if use_muon is not None
+                              else p.ndim >= 2)
+                if takes_muon and p.ndim >= 2:
                     # Muon path: Nesterov momentum, then orthogonalize
                     if "m" not in state:
                         state["m"] = torch.zeros_like(g)

@@ -202,7 +202,8 @@ def load_dataset(name: str, data_dir: str, smoke: bool, model: str = "smallcnn")
 
 # Modern baselines (Lion, Muon, Newton-Schulz) live in benchmarks/baselines.py
 # so the continual bench imports them from there too (not from this script).
-from baselines import Lion, Muon, _zeropower_via_newtonschulz5  # noqa: F401,E402
+from baselines import (Lion, Muon, muon_param_groups,  # noqa: F401,E402
+                       _zeropower_via_newtonschulz5)
 
 
 PHI_INV = 1.0 / 1.61803398875
@@ -264,6 +265,11 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
         return Lion(params, lr=1e-4 * m, weight_decay=1e-2), None
     if name == "muon":
         return Muon(params, muon_lr=0.02 * m), None
+    if name == "muon_canon":
+        # canonical recipe: hidden matrices -> Muon; first layer + head + all
+        # 1D -> AdamW. THIS is the fair opponent; plain 'muon' is kept only so
+        # old numbers stay comparable (they were non-canonical).
+        return Muon(muon_param_groups(model), muon_lr=0.02 * m), None
     if name in ("daeg_adamw", "daeg_lion", "daeg_muon"):
         # DAEG modulation LAYER wrapped around a modern optimizer -- does the
         # gate improve Lion/Muon/AdamW too, not only Adam? (Kirill 2026-07-11)
@@ -325,7 +331,8 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
         else:
             opt.state_manager.fool_reset = True
         return opt, None
-    if name in ("daeg_soft", "daeg_reflect", "daeg_rhythm", "daeg_symbiosis"):
+    if name in ("daeg_soft", "daeg_reflect", "daeg_rhythm", "daeg_restart",
+                "daeg_symbiosis"):
         # v6 composable opt-in mechanisms (each isolated + symbiosis = all on).
         # rhythm attaches a RhythmScheduler in run_one; the rest are state flags.
         from daeg import AdamWithDAEGModulation
@@ -449,6 +456,12 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
         # v6 rhythm layer: breathe the LR on a Fibonacci-scaled Pi-wave
         from daeg.rhythm import RhythmScheduler
         sched = RhythmScheduler(opt, total_steps)
+    elif optimizer_name == "daeg_restart":
+        # Kirill's rollback conception, measured for real: SGDR-style warm
+        # restarts on a phi cadence (daeg_rhythm's +/-10% wobble is NOT it).
+        from daeg.rhythm import RhythmRestart, RhythmScheduler
+        sched = RhythmScheduler(opt, total_steps,
+                                rhythm=RhythmRestart(total_steps))
     neuro = None
     if optimizer_name == "neuroplastic":
         from daeg.neuroplastic import NeuroplasticModulator

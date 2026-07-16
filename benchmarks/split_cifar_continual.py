@@ -459,7 +459,8 @@ def _accuracy_masked(model, loader, classes, device) -> float:
 
 def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
             dataset="cifar10", num_workers=0, model_kind="tinycnn",
-            replay_capacity=64, replay_batches=8, dwell=None):
+            replay_capacity=64, replay_batches=8, dwell=None,
+            task_signal=True, ewc_lambda=1.0):
     torch.manual_seed(seed)
     np.random.seed(seed)
     # determinism: pin cudnn so seed-variance reflects the optimizer, not the
@@ -481,7 +482,10 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     criterion = nn.CrossEntropyLoss()
     test_loaders = [DataLoader(s, batch_size=512) for s in test_subsets]
 
-    fisher = (FisherMemory()
+    # ewc_lambda is EWC's MAIN hyperparameter (literature sweeps 1..10000+).
+    # The old default 1.0 made daeg_fisher a strawman -- sweep --ewc-lambda
+    # and compare against the BEST EWC, not an arbitrary one.
+    fisher = (FisherMemory(lambda_r_base=ewc_lambda)
               if variant in ("daeg_fisher", "arbiter", "breath", "omnis",
                              "arbiter_pw")
               else None)
@@ -533,8 +537,12 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
         # the sleep happened to land in, and --replay-batches silently controlled
         # the psyche's start state (measured: non-monotonic 8/32/64 retention).
         # Two of our own mechanisms were fighting; now sleep ends, THEN curiosity.
+        # --no-task-signal: the oracle test. A real data stream has no task
+        # boundaries; if the retention claim needs this snap, it is not a
+        # product claim. (hybrid_synaptic's pull is step-counter gated --
+        # hybrid.py -- so it is the candidate to survive without the oracle.)
         _sm = getattr(opt, "state_manager", None)
-        if _sm is not None and hasattr(_sm, "notify_new_task"):
+        if task_signal and _sm is not None and hasattr(_sm, "notify_new_task"):
             _sm.notify_new_task()
         model.train()
         for _ in range(epochs_per_task):
@@ -681,6 +689,14 @@ def main():
                     help="state-rhythm experiment: min steps a state holds "
                          "before it may change. Default (unset)=2; try 0/1 for "
                          "machine-speed state flow. Separate --results-dir per value.")
+    ap.add_argument("--ewc-lambda", type=float, default=1.0,
+                    help="lambda_r_base for FisherMemory variants (EWC's main "
+                         "hyperparameter; 1.0 = old behavior, sweep it or the "
+                         "EWC baseline is a strawman)")
+    ap.add_argument("--no-task-signal", action="store_true",
+                    help="skip notify_new_task() at task boundaries -- the "
+                         "oracle test: does retention survive when nobody "
+                         "tells the optimizer a new task started?")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
 
@@ -715,7 +731,9 @@ def main():
                         args.data_dir, device, args.smoke,
                         dataset=args.dataset, num_workers=args.num_workers,
                         model_kind=args.model, replay_capacity=args.replay_capacity,
-                        replay_batches=args.replay_batches, dwell=args.dwell)
+                        replay_batches=args.replay_batches, dwell=args.dwell,
+                        task_signal=not args.no_task_signal,
+                        ewc_lambda=args.ewc_lambda)
             for i in range(len(TASKS)):
                 _append(detail_csv,
                         ["dataset", "variant", "seed", "task", "acc_after",
