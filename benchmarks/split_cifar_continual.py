@@ -412,10 +412,37 @@ def _accuracy(model, loader, device) -> float:
     return correct / total
 
 
+def _accuracy_masked(model, loader, classes, device) -> float:
+    """Task-IL accuracy: the task id is known at test time, so restrict the
+    argmax to that task's own class group.
+
+    Class-IL `_accuracy` (argmax over all 100 logits) is blinded by single-head
+    bias -- after all tasks, the last task's head dominates and old tasks score
+    ~0 regardless of how well their features were retained. Masking to the
+    task's classes removes that bias, so this is the HONEST retention metric
+    (what replay / synaptic actually affect)."""
+    model.eval()
+    cls = torch.tensor(classes, device=device)
+    correct = total = 0
+    with torch.no_grad():
+        for x, y in loader:
+            x, y = x.to(device), y.to(device)
+            logits = model(x).index_select(1, cls)   # only this task's classes
+            pred = cls[logits.argmax(1)]             # map back to global labels
+            correct += int((pred == y).sum())
+            total += len(y)
+    return correct / total
+
+
 def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
             dataset="cifar10", num_workers=0):
     torch.manual_seed(seed)
     np.random.seed(seed)
+    # determinism: pin cudnn so seed-variance reflects the optimizer, not the
+    # GPU backend (the low-variance claim depends on this being honest).
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+    torch.use_deterministic_algorithms(True, warn_only=True)
     train_subsets, test_subsets = load_split_cifar(data_dir, smoke, dataset)
     model = TinyCNN(100 if dataset == "cifar100" else 10).to(device)
     opt = make_variant(variant, model)
@@ -448,6 +475,7 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     stage_counter = Counter() if hasattr(opt, "current_state") else None
 
     acc_after = []
+    acc_after_ti = []          # task-IL (masked) accuracy right after learning
     for t_idx, train_set in enumerate(train_subsets):
         # v4: a new task snaps the psyche to CURIOUS (Kirill: "новая задача
         # сразу курьёз"); BALANCE is left behind for genuine completion.
@@ -516,6 +544,8 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
             _fisher_task_end(fisher, model, dl, criterion, device)
         acc = _accuracy(model, test_loaders[t_idx], device)
         acc_after.append(acc)
+        acc_after_ti.append(
+            _accuracy_masked(model, test_loaders[t_idx], TASKS[t_idx], device))
         print(f"  {variant}/s{seed} task {t_idx + 1}/{len(TASKS)} "
               f"learned: acc={acc:.4f}", flush=True)
 
@@ -529,12 +559,20 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
               flush=True)
 
     acc_final = [_accuracy(model, dl, device) for dl in test_loaders]
+    acc_final_ti = [_accuracy_masked(model, dl, TASKS[i], device)
+                    for i, dl in enumerate(test_loaders)]
     drops = [a - f for a, f in zip(acc_after[:-1], acc_final[:-1])]
+    drops_ti = [a - f for a, f in zip(acc_after_ti[:-1], acc_final_ti[:-1])]
     return {
         "acc_after": acc_after,
         "acc_final": acc_final,
         "forgetting": float(np.mean(drops)),
         "mean_final_acc": float(np.mean(acc_final)),
+        # honest task-IL metric (single-head bias removed)
+        "acc_after_ti": acc_after_ti,
+        "acc_final_ti": acc_final_ti,
+        "forgetting_ti": float(np.mean(drops_ti)),
+        "mean_final_acc_ti": float(np.mean(acc_final_ti)),
     }
 
 
@@ -624,28 +662,43 @@ def main():
             for i in range(len(TASKS)):
                 _append(detail_csv,
                         ["dataset", "variant", "seed", "task", "acc_after",
-                         "acc_final"],
+                         "acc_final", "acc_after_ti", "acc_final_ti"],
                         [args.dataset, variant, seed, i,
-                         f"{r['acc_after'][i]:.5f}", f"{r['acc_final'][i]:.5f}"])
+                         f"{r['acc_after'][i]:.5f}", f"{r['acc_final'][i]:.5f}",
+                         f"{r['acc_after_ti'][i]:.5f}",
+                         f"{r['acc_final_ti'][i]:.5f}"])
             _append(summary_csv,
                     ["dataset", "variant", "seed", "forgetting",
-                     "mean_final_acc", "total_sec"],
+                     "mean_final_acc", "forgetting_ti", "mean_final_acc_ti",
+                     "total_sec"],
                     [args.dataset, variant, seed, f"{r['forgetting']:.5f}",
-                     f"{r['mean_final_acc']:.5f}", f"{time.time() - t0:.0f}"])
-            print(f"  -> forgetting={r['forgetting']:+.4f} "
-                  f"mean_final_acc={r['mean_final_acc']:.4f}", flush=True)
+                     f"{r['mean_final_acc']:.5f}", f"{r['forgetting_ti']:.5f}",
+                     f"{r['mean_final_acc_ti']:.5f}", f"{time.time() - t0:.0f}"])
+            print(f"  -> [class-IL] forget={r['forgetting']:+.4f} "
+                  f"final={r['mean_final_acc']:.4f}   "
+                  f"[task-IL] forget={r['forgetting_ti']:+.4f} "
+                  f"final={r['mean_final_acc_ti']:.4f}", flush=True)
 
     # Aggregate table if everything requested is present
     print("\n=== summary (mean +/- std over seeds) ===", flush=True)
     if os.path.exists(summary_csv):
         rows = list(csv.DictReader(open(summary_csv, newline="")))
         for variant in args.variants:
-            f = [float(r["forgetting"]) for r in rows if r["variant"] == variant]
-            a = [float(r["mean_final_acc"]) for r in rows if r["variant"] == variant]
+            vrows = [r for r in rows if r["variant"] == variant]
+            f = [float(r["forgetting"]) for r in vrows]
+            a = [float(r["mean_final_acc"]) for r in vrows]
+            # task-IL columns exist only on rows written by the honest metric
+            ati = [float(r["mean_final_acc_ti"]) for r in vrows
+                   if r.get("mean_final_acc_ti")]
+            fti = [float(r["forgetting_ti"]) for r in vrows
+                   if r.get("forgetting_ti")]
             if f:
-                print(f"{variant:16s} forgetting {np.mean(f):+.4f} "
-                      f"+/- {np.std(f):.4f}   final_acc {np.mean(a):.4f} "
-                      f"+/- {np.std(a):.4f}", flush=True)
+                line = (f"{variant:16s} [class-IL] final {np.mean(a):.4f} "
+                        f"+/-{np.std(a):.4f}")
+                if ati:
+                    line += (f"   [task-IL] final {np.mean(ati):.4f} "
+                             f"+/-{np.std(ati):.4f} forget {np.mean(fti):+.4f}")
+                print(line, flush=True)
     print("ALL DONE", flush=True)
 
 

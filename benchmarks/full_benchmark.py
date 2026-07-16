@@ -364,6 +364,12 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
             model="smallcnn", num_workers=0, lr_mult=1.0, data_frac=1.0):
     torch.manual_seed(seed)
     np.random.seed(seed)
+    # determinism: uncontrolled cudnn nondeterminism inflates seed-variance,
+    # which is exactly HYBRID's low-variance selling point -- pin the backend
+    # so measured spread reflects the optimizer, not the GPU.
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+    torch.use_deterministic_algorithms(True, warn_only=True)
 
     train, test, model_fn = load_dataset(dataset, data_dir, smoke, model)
     if label_noise > 0:
