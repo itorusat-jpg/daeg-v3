@@ -147,11 +147,18 @@ class FisherMemory:
         """
         Returns the consolidation pull toward θ_A for this parameter.
 
-        penalty = φ⁻¹ × F_norm_i × (θ_i − θ_A_i)
+        penalty = lambda_r_base × φ⁻¹ × F_norm_i × (θ_i − θ_A_i)
 
         This is added to the gradient (not the loss) — a gradient-space
         elastic pull toward Task A weights, scaled by Fisher importance.
         φ⁻¹ ≈ 0.618 keeps the pull gentle and phi-harmonic.
+
+        lambda_r_base is EWC's λ (its MAIN hyperparameter). Found 2026-07-17:
+        it was silently absent from this formula — only get_lambda() used it,
+        and no caller of get_penalty ever called get_lambda. Every historical
+        daeg_fisher run therefore ran at one fixed pull strength (λ≡1), and a
+        λ sweep produced byte-identical results. Default 1.0 reproduces the
+        old numbers exactly.
 
         Returns zeros if no snapshot exists or param not found.
         """
@@ -159,7 +166,8 @@ class FisherMemory:
             return np.zeros_like(theta_current)
         f    = self.fisher_norm.get(param_key, 0.0)
         diff = (theta_current - self.theta_A[param_key]).ravel()
-        return (PHI_INV * f * diff).reshape(theta_current.shape)
+        return (self.lambda_r_base * PHI_INV * f * diff).reshape(
+            theta_current.shape)
 
     def get_protection_summary(self) -> dict:
         """Returns a summary of Fisher protection levels for logging."""
