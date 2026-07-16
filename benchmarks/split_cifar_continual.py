@@ -119,6 +119,18 @@ class TinyCNN(nn.Module):
         return self.net(x)
 
 
+def _make_resnet18(n_classes: int):
+    """CIFAR ResNet-18 (3x3 stride-1 stem, no initial maxpool) — identical to
+    full_benchmark.make_resnet18, so continual results on a real backbone are
+    directly comparable to the main-benchmark accuracy numbers."""
+    import torchvision
+    import torch.nn as _nn
+    m = torchvision.models.resnet18(weights=None, num_classes=n_classes)
+    m.conv1 = _nn.Conv2d(3, 64, kernel_size=3, stride=1, padding=1, bias=False)
+    m.maxpool = _nn.Identity()
+    return m
+
+
 def _goldbal_wrap(continuum):
     """Corpus law (Интеграции с Continuum §6.7): balance = alpha/beta = phi.
     After each raw Continuum update, alpha is pulled phi^-2-gently toward
@@ -435,7 +447,7 @@ def _accuracy_masked(model, loader, classes, device) -> float:
 
 
 def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
-            dataset="cifar10", num_workers=0):
+            dataset="cifar10", num_workers=0, model_kind="tinycnn"):
     torch.manual_seed(seed)
     np.random.seed(seed)
     # determinism: pin cudnn so seed-variance reflects the optimizer, not the
@@ -444,7 +456,9 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     torch.backends.cudnn.benchmark = False
     torch.use_deterministic_algorithms(True, warn_only=True)
     train_subsets, test_subsets = load_split_cifar(data_dir, smoke, dataset)
-    model = TinyCNN(100 if dataset == "cifar100" else 10).to(device)
+    n_cls = 100 if dataset == "cifar100" else 10
+    model = (_make_resnet18(n_cls) if model_kind == "resnet18"
+             else TinyCNN(n_cls)).to(device)
     opt = make_variant(variant, model)
     criterion = nn.CrossEntropyLoss()
     test_loaders = [DataLoader(s, batch_size=512) for s in test_subsets]
@@ -627,6 +641,10 @@ def main():
                          "continual-learning literature)")
     ap.add_argument("--data-dir", default="./data")
     ap.add_argument("--results-dir", default="./results")
+    ap.add_argument("--model", choices=["tinycnn", "resnet18"],
+                    default="tinycnn",
+                    help="backbone: tinycnn (fast, default) or resnet18 "
+                         "(real backbone -- prove retention holds off a toy net)")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
 
@@ -654,11 +672,13 @@ def main():
                 print(f"skip (done): {args.dataset}/{variant}/s{seed}",
                       flush=True)
                 continue
-            print(f"run: {args.dataset}/{variant}/s{seed}", flush=True)
+            print(f"run: {args.dataset}/{args.model}/{variant}/s{seed}",
+                  flush=True)
             t0 = time.time()
             r = run_one(variant, seed, args.epochs_per_task, args.batch,
                         args.data_dir, device, args.smoke,
-                        dataset=args.dataset, num_workers=args.num_workers)
+                        dataset=args.dataset, num_workers=args.num_workers,
+                        model_kind=args.model)
             for i in range(len(TASKS)):
                 _append(detail_csv,
                         ["dataset", "variant", "seed", "task", "acc_after",
