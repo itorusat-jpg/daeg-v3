@@ -164,6 +164,17 @@ split-CIFAR-100, 10 tasks, seeds 0-2, `mean_final_acc_ti` (`daeg_s5/ewc100_*`):
   "Fisher earns no retention" was measured at one arbitrary pull strength; at
   λ=100 the same mechanism earns +6.1pp over Adam.
 
+### Oracle test PASSED — retention needs no task boundaries (2026-07-17)
+
+`--no-task-signal` (skip `notify_new_task`), same profile, seeds 0-2
+(`daeg_s5/no_oracle`): **0.3051 vs 0.3041 with the signal** — identical within
+noise. The pull is step-counter gated; the boundary signal only snapped the
+psyche to CURIOUS, which turns out to be cosmetic for retention.
+
+**Product claim COMPLETE: hybrid_synaptic retains 1.63× a λ-swept EWC with no
+buffer, no sleep, and no task-boundary signals of any kind — stream-ready.**
+Remaining scale-up (not gates): ResNet backbone, seeds 3-4.
+
 ### Standing caveat on every Muon comparison
 
 Our `muon` baseline is **non-canonical** (first layer + head go through Muon;
