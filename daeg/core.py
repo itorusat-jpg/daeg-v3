@@ -126,6 +126,10 @@ class DAEGOptimizer:
     # ── Phi-Pi Engine ─────────────────────────────────────────────────────────
     def _phi_pi(self, grad: torch.Tensor, t: float) -> torch.Tensor:
         """
+        REFERENCE ONLY (no longer on the hot path): modulate_gradient computes
+        ‖ΦΠ(g)‖ directly as |C|·‖g‖ (see stage 1). Kept as the ground truth the
+        equivalence test checks the scalar form against.
+
         ΦΠ(g, t) = (g + g/φ) + (g + g·e^{i·2π·t/T_p})
 
         Converts gradient to complex, applies phi (spatial recursion) and pi
@@ -223,9 +227,17 @@ class DAEGOptimizer:
         self.global_step += 1
         param_key = str(param_id)
 
-        # ── 1. Phi-Pi Engine ─────────────────────────────────────────────────
-        working_grad = self._phi_pi(gradient, rhythm)
-        grad_norm    = torch.norm(working_grad).item()
+        # ── 1. Phi-Pi Engine (scalar form) ───────────────────────────────────
+        # ΦΠ(g,t) = g·C with C = (1+1/φ) + (1+e^{i·2π·t/T_p}) a SCALAR (see
+        # _phi_pi). Hence |ΦΠ(g)| = |g|·|C| elementwise and ‖ΦΠ(g)‖ = |C|·‖g‖.
+        # working_grad was used ONLY to take this norm, so compute the norm
+        # directly and skip materialising the complex64 tensor. Algebraically
+        # identical; also lets raw_gn (‖g‖) be reused by the anti-vanishing
+        # guard instead of computing the norm a second time.
+        raw_gn    = torch.norm(gradient).item()
+        c_mag     = abs((1.0 + self.phi_inv)
+                        + (1.0 + np.exp(1j * 2 * np.pi * rhythm / self.T_p)))
+        grad_norm = c_mag * raw_gn
 
         # ── 2. Symmetry / Logic Membrane (R3 dynamic) ────────────────────────
         loss_d_logic = (loss - self.prev_loss) if self.prev_loss is not None else 0.0
@@ -297,8 +309,7 @@ class DAEGOptimizer:
         g_meta    = g_delta * (1.0 + eta_eff * (m_t_r - 0.5))
         g_total   = g_meta * (1.0 + balance)
 
-        # ── 9. Anti-Vanishing Guard ───────────────────────────────────────────
-        raw_gn = torch.norm(gradient).item()
+        # ── 9. Anti-Vanishing Guard (raw_gn = ‖g‖, computed once in stage 1) ──
         if raw_gn < self.v_thresh:
             g_total *= self.v_thresh / (raw_gn + 1e-9)
 
