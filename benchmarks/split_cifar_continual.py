@@ -510,18 +510,14 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     acc_after = []
     acc_after_ti = []          # task-IL (masked) accuracy right after learning
     for t_idx, train_set in enumerate(train_subsets):
-        # v4: a new task snaps the psyche to CURIOUS (Kirill: "новая задача
-        # сразу курьёз"); BALANCE is left behind for genuine completion.
-        _sm = getattr(opt, "state_manager", None)
-        if _sm is not None and hasattr(_sm, "notify_new_task"):
-            _sm.notify_new_task()
         # num_workers default 0: crash-safe. On a fast GPU (A100) pass
         # --num-workers 4 to feed it (but then no manual interrupts mid-run).
         dl = DataLoader(train_set, batch_size=batch, shuffle=True,
                         num_workers=num_workers, drop_last=True)
-        # v4 sleep at the task boundary: before learning the new task, replay
-        # the PAST offline -- recover accuracy the coming task would erode and
-        # re-strengthen synaptic tags. Buffer holds only tasks 0..t_idx-1.
+        # v4 sleep at the task boundary: replay the PAST offline -- recover
+        # accuracy the coming task would erode and re-strengthen synaptic tags.
+        # Buffer holds only tasks 0..t_idx-1. ORDER MATTERS: sleep belongs to the
+        # BOUNDARY (it rehearses the past), so it runs BEFORE the new-task snap.
         if replay_buf is not None and t_idx >= 1:
             rl = sleep_consolidate(model, criterion, opt, replay_buf,
                                    n_batches=replay_batches, sleep_lr_scale=0.5,
@@ -529,6 +525,17 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
             if rl is not None:
                 print(f"  {variant}/s{seed} sleep before task {t_idx + 1}: "
                       f"replay_loss={rl:.4f}", flush=True)
+        # v4: a new task snaps the psyche to CURIOUS (Kirill: "новая задача
+        # сразу курьёз"); BALANCE is left behind for genuine completion.
+        # FIX 2026-07-16: this MUST come after the sleep. Previously the snap ran
+        # first and the sleep's optimizer.step()s then advanced the state machine
+        # right back out of CURIOUS -- so the new task started in whatever state
+        # the sleep happened to land in, and --replay-batches silently controlled
+        # the psyche's start state (measured: non-monotonic 8/32/64 retention).
+        # Two of our own mechanisms were fighting; now sleep ends, THEN curiosity.
+        _sm = getattr(opt, "state_manager", None)
+        if _sm is not None and hasattr(_sm, "notify_new_task"):
+            _sm.notify_new_task()
         model.train()
         for _ in range(epochs_per_task):
             for x, y in dl:
