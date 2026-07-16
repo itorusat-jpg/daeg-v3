@@ -58,6 +58,7 @@ from daeg.continuum import Continuum
 from daeg.oscillators import PhiOscillator
 from daeg.states import DAEGState
 from daeg.meta_tuner import MetaAutoTuner
+from daeg.synaptic import SynapticConsolidator
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,7 @@ class AdamWithDAEGModulation(Optimizer):
         debug=False,
         use_meta_tuner=False,
         neuroplastic=False,
+        synaptic=False,
     ):
         if lr < 0.0:
             raise ValueError(f"Invalid learning rate: {lr}")
@@ -164,6 +166,24 @@ class AdamWithDAEGModulation(Optimizer):
                   else dict(self_inhibition=True, surround_suppression=True))
             self._neuro = NeuroplasticModulator(**nk)
             self._neuro_base_gamma = self._neuro.gamma
+
+        # ── Synaptic tag-and-capture MODE (ring 1, opt-in, default OFF) ─────────
+        # The retention mode: tags weights that repeatedly matter and grows a
+        # bank of golden-timescale anchors; a capped pull holds them against
+        # forgetting (redundancy, never a freeze -- the flow always passes).
+        # Native profile: continual / learn-without-forgetting (measure with
+        # Task-IL, not the blind class-IL). Coupled to the psyche in step():
+        # pull firms up in BALANCE/CONF (consolidate when settled), eases in
+        # CURIOUS/SURPRISE (don't over-anchor while exploring). OFF => no
+        # consolidators built, the weight update is untouched.
+        self._synaptic_on = bool(synaptic)
+        self._synaptic_kwargs = synaptic if isinstance(synaptic, dict) else {}
+        self._synaptic: dict | None = None
+        # warmup: build tags/anchors from step 1 but hold the PULL until the
+        # anchors track LEARNED weights (not the near-init state) -- you protect
+        # knowledge, not noise. Short, so retention still engages within a task.
+        self._synaptic_warmup = 10
+        self._synaptic_steps = 0
 
         # rubber damping state (relative-anomaly pattern, mirrors PURE auto-rubber)
         self.lam_r_base = 0.5
@@ -357,6 +377,22 @@ class AdamWithDAEGModulation(Optimizer):
                 if _gm is not None:
                     _p.grad = _gm
 
+        # ── 4d. Synaptic OBSERVE (opt-in mode): tag/anchor on this step's grad,
+        #        before Adam consumes it. Lazily builds one consolidator/tensor.
+        if self._synaptic_on:
+            if self._synaptic is None:
+                self._synaptic = {}
+            for group in self.param_groups:
+                for p in group["params"]:
+                    if p.grad is None:
+                        continue
+                    cons = self._synaptic.get(p)
+                    if cons is None:
+                        cons = SynapticConsolidator(
+                            p.shape, device=p.device, **self._synaptic_kwargs)
+                        self._synaptic[p] = cons
+                    cons.observe(p.grad)
+
         # ── 5. Standard Adam moments, then apply the exact update rule:
         #        W = W - lr * g_daeg * m / (sqrt(v) + eps)
         #      g_daeg is the SAME scalar for every parameter this step.
@@ -408,6 +444,29 @@ class AdamWithDAEGModulation(Optimizer):
                 # the single scalar computed once above for this whole step.)
                 step_size = lr / bias_correction1
                 p.addcdiv_(exp_avg, denom, value=-step_size * self.g_daeg)
+
+        # ── 6. Synaptic CAPTURE + PULL (opt-in mode, state-aware). After the
+        #       weight update: refresh anchors, then a capped pull holds tagged
+        #       weights against drift. Pull firms up when settled (BALANCE/CONF),
+        #       eases while exploring (CURIOUS/SURPRISE). Membrane law: never a
+        #       wall -- pull is capped and 0 on untagged nodes.
+        if self._synaptic_on and self._synaptic:
+            self._synaptic_steps += 1
+            do_pull = self._synaptic_steps > self._synaptic_warmup
+            if self.current_state in ("BALANCE", "CONF"):
+                pull_gain = 1.3
+            elif self.current_state in ("CURIOUS", "SURPRISE"):
+                pull_gain = 0.7
+            else:
+                pull_gain = 1.0
+            for group in self.param_groups:
+                for p in group["params"]:
+                    cons = self._synaptic.get(p)
+                    if cons is None:
+                        continue
+                    cons.capture(p)
+                    if do_pull:
+                        p.add_(pull_gain * cons.pull(p))
 
         return loss
 

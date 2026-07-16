@@ -54,3 +54,28 @@ def test_neuroplastic_accepts_explicit_terms():
     assert opt._neuro is not None
     assert opt._neuro.self_inhibition and opt._neuro.top_down
     assert not opt._neuro.surround_suppression
+
+
+def test_synaptic_mode_off_by_default():
+    opt = AdamWithDAEGModulation(nn.Linear(4, 2).parameters())
+    assert opt._synaptic_on is False and opt._synaptic is None
+
+
+def test_synaptic_on_is_active_and_still_trains():
+    # retention mode trades some single-task convergence for holding power
+    # (the pull leans toward lagging anchors); it must still learn clearly.
+    # Whether it IMPROVES retention is a Colab Task-IL verdict, not a unit test.
+    m_off, _, _ = _run(lambda m: AdamWithDAEGModulation(m.parameters(), lr=1e-2))
+    m_on, lf_on, l0 = _run(
+        lambda m: AdamWithDAEGModulation(m.parameters(), lr=1e-2, synaptic=True))
+    diverged = any(not torch.equal(a, b)
+                   for a, b in zip(m_off.parameters(), m_on.parameters()))
+    assert diverged                                 # consolidators fired
+    assert lf_on < l0 * 0.85                          # still learns, not stalled
+
+
+def test_both_modes_compose_and_train():
+    _, lf, l0 = _run(
+        lambda m: AdamWithDAEGModulation(m.parameters(), lr=1e-2,
+                                         neuroplastic=True, synaptic=True))
+    assert lf < l0 * 0.85                             # modes don't fight to a halt
