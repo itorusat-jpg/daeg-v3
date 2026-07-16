@@ -54,9 +54,15 @@ mechanism variant is the stand-in. Read Task-IL.)
 ## 5. Low-data regime (weak-signal sphere)
 Add `--data-frac 0.1` to run 1 or 3.
 
-## 6. Big backbone (prove it holds off TinyCNN)
-Add `--model resnet18` (full_benchmark supports it; split_cifar continual does
-NOT yet — lever to add before continual-on-ResNet claims).
+## 6. Big backbone (prove it holds off the toy net)
+Single-task: add `--model resnet18` to run 1. Continual retention on a real
+backbone (both benches now support it):
+```
+python benchmarks/split_cifar_continual.py --num-workers 0 --dataset cifar100 \
+  --model resnet18 --variants adam daeg_full synaptic --seeds 0 1 2 \
+  --results-dir <fresh>
+```
+Read Task-IL. Confirms the continual verdict isn't a TinyCNN artefact.
 
 ## 7. Reproducibility mode (goldbal, regulated sphere)
 5 seeds under determinism; the claim is tight seed-variance, not accuracy.
