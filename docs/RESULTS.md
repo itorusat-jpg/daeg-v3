@@ -99,6 +99,61 @@ verdict above STANDS — all of it ran at n_batches=8, so the confound was const
 - **PURE = maximum accuracy** (0.6773 > Muon 0.6621, every seed) at **+24%** time.
 - Muon costs +7% time and is UNTESTED on noise — the open question.
 
+## 0c. UPDATE 2026-07-17 — noise field, retention champion, gen-gap analysis
+
+### Noise field completed (CIFAR-100 @ 20% noise, 30 ep, 3 seeds, `daeg_s4/noise_field`)
+
+| optimizer | mean | final train_loss |
+|---|---|---|
+| **DAEG_PURE** | **0.5930** | 2.1423 |
+| Muon | 0.5781 | 2.0724 |
+| Lion | 0.5756 | 2.2299 |
+
+Closes §0b's open question: **Muon tested on noise — PURE beats it by +1.5pp**,
+same margin as clean. PURE leads BOTH profiles over the whole 2023–24 frontier.
+(Caveat below: our Muon config is non-canonical.)
+
+### Clean sleep-depth sweep (post-`bd74c2f` re-run) + new retention champion
+
+- Sweep re-ran clean: rb8 → 0.2805, rb32 → 0.2726, rb64 → **0.3062**. The shape
+  did NOT change → **my §0b causal diagnosis was WRONG** (the state-lottery bug
+  was real but was not the cause). Honest read: rb8/rb32 seed-ranges overlap
+  (= noise), rb64 stands apart (= a real rehearsal-depth threshold).
+- **hybrid_synaptic → 0.3041**, statistically tied with rb64's 0.3062 — the
+  full replay machinery (buffer + sleep + boundary oracle) adds NOTHING over
+  the simple mode. **Product pick: hybrid_synaptic** (no buffer, no sleep; its
+  pull is step-counter gated, not boundary gated). Pending the `--no-task-signal`
+  oracle test before it's claimed product-ready.
+
+### Generalization analysis (`analyze_gap.py`, from already-paid epochs.csv)
+
+Matched-fit readout: test_acc at the same train_loss for everyone — separates
+"generalizes better" from "merely fits harder". (Method caveat learned: exclude
+dead variants or the WORST learner sets the comparison level.)
+
+- **PURE / noise: the win is REAL generalization.** At train_loss≈2.217: pure
+  0.5884 > muon 0.5792 > lion 0.5763 — and pure fits the train set LESS than
+  Muon while testing higher. Strongest claim we own.
+- **PURE / clean: the win is SPEED, not generalization.** At train_loss≈0.740:
+  muon 0.6659 (epoch 49) ≈ pure 0.6647 (epoch **27**) — a tie in quality, but
+  PURE arrives ~2× sooner, then keeps improving (final 0.6773). Final +1.5pp is
+  mostly deeper fitting (benign: test acc keeps rising; pure's final train_loss
+  0.3729 is half everyone else's — a regularization-rebuttal risk to watch).
+- **HYBRID's noise win is mostly fitting**: +2.4pp final shrinks to +0.3pp at
+  matched fit (inside seed spread). Its honest product claim is cost/finish
+  ("Adam's price, higher finish"), NOT generalization. PURE and HYBRID are
+  different products on different axes.
+
+### Standing caveat on every Muon comparison
+
+Our `muon` baseline is **non-canonical** (first layer + head go through Muon;
+the author's recipe sends them to AdamW) and its LR was never swept. Fixed in
+code 2026-07-17 (`muon_canon` variant + `--lr-mult` protocol); until П2 runs,
+**"beats Muon" is not claimed publicly** — current numbers are vs a
+mis-configured opponent. Tooling debts also closed: `--no-task-signal` (oracle
+test), `--ewc-lambda` (EWC was a λ=1.0 strawman), `RhythmRestart`/`daeg_restart`
+(real SGDR-style rollback; `daeg_rhythm`'s ±10% wobble was NOT the conception).
+
 ## 1. Main benchmark — 45 runs (SmallCNN 50 ep / TabularMLP 50 ep)
 
 | final acc, mean ± std | CIFAR-10 | CIFAR-100 | covtype |
