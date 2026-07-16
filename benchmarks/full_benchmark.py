@@ -373,7 +373,8 @@ def _n_classes(dataset: str, smoke: bool) -> int:
 
 def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
             results_dir, device, smoke, label_noise=0.0, dataset_tag=None,
-            model="smallcnn", num_workers=0, lr_mult=1.0, data_frac=1.0):
+            model="smallcnn", num_workers=0, lr_mult=1.0, data_frac=1.0,
+            dwell=None):
     torch.manual_seed(seed)
     np.random.seed(seed)
     # determinism: uncontrolled cudnn nondeterminism inflates seed-variance,
@@ -407,6 +408,15 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
     test_dl = DataLoader(test, batch_size=512, num_workers=num_workers)
     total_steps = epochs * len(train_dl)
     opt, pure = make_optimizer(optimizer_name, model, total_steps, lr_mult=lr_mult)
+    # machine-native state rhythm experiment (Kirill): override the state
+    # dwell-time. None = default (dwell=2, unchanged). 0/1 = let states flow
+    # faster (a machine has no chemical latency). Applies to whichever engine
+    # carries the psyche (HYBRID/DAEGModulated via .state_manager, PURE via pure).
+    if dwell is not None:
+        for _eng in (opt, pure):
+            _sm = getattr(_eng, "state_manager", None)
+            if _sm is not None:
+                _sm._dwell_min = dwell
     criterion = nn.CrossEntropyLoss()
     sched = None
     stage_counter = None
@@ -574,6 +584,12 @@ def main():
                     help="architecture for cifar10/100; rows are tagged "
                          "<dataset>_r18 for resnet18 so both coexist in "
                          "the same CSVs (tinyimagenet always uses resnet18)")
+    ap.add_argument("--dwell", type=int, default=None,
+                    help="state-rhythm experiment: min steps a state must hold "
+                         "before it may change. Default (unset) = 2. Try 0/1 to "
+                         "let the psyche traverse states at machine speed (no "
+                         "human chemical latency); measures if faster keeps "
+                         "accuracy. Use a SEPARATE --results-dir per value.")
     ap.add_argument("--smoke", action="store_true",
                     help="synthetic data, 2 epochs, CPU-friendly plumbing test")
     args = ap.parse_args()
@@ -606,7 +622,8 @@ def main():
                               device, args.smoke,
                               label_noise=args.label_noise, dataset_tag=tag,
                               model=args.model, num_workers=args.num_workers,
-                              lr_mult=args.lr_mult, data_frac=args.data_frac)
+                              lr_mult=args.lr_mult, data_frac=args.data_frac,
+                              dwell=args.dwell)
                 _append(os.path.join(args.results_dir, "finals.csv"),
                         ["dataset", "optimizer", "seed", "final_acc",
                          "best_acc", "total_sec"],
