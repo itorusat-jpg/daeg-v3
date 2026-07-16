@@ -279,6 +279,18 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
         from daeg import AdamWithDAEGModulation
         return AdamWithDAEGModulation(params, lr=1e-3,
                                       use_meta_tuner=False), None
+    if name in ("daeg_hybrid_neuro", "daeg_hybrid_synaptic",
+                "daeg_hybrid_modes"):
+        # ring 1: HYBRID with the folded-in, state-aware modes. Measure ДО/ПОСЛЕ
+        # vs plain daeg_hybrid, each on its NATIVE profile:
+        #   neuro    -> noisy/weak-signal data (run with --label-noise)
+        #   synaptic -> continual retention (see split_cifar_continual, Task-IL)
+        from daeg import AdamWithDAEGModulation
+        return AdamWithDAEGModulation(
+            params, lr=1e-3, use_meta_tuner=False,
+            neuroplastic=name in ("daeg_hybrid_neuro", "daeg_hybrid_modes"),
+            synaptic=name in ("daeg_hybrid_synaptic", "daeg_hybrid_modes"),
+        ), None
     if name in ("daeg_balance_flow", "daeg_fool_reset"):
         # v5 (opt-in) on the HYBRID engine, tested on their NATIVE profile:
         # long single-task training (BALANCE-dominant, plateaus where a warm
