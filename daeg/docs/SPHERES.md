@@ -6,14 +6,27 @@ profile that proves it. Ring placement follows the MEASURED result, never the
 story. Test-status: see [CANDIDATES.md](../../docs/CANDIDATES.md); proven numbers:
 [RESULTS.md](../../docs/RESULTS.md).
 
+## The optimizer market (verified 2026-07, not from memory)
+
+| Optimizer | Where it is actually used | Our relation |
+|---|---|---|
+| **Adam / AdamW** | THE world default: transformers/LLM, fine-tuning, NLP, general DL, RL, GAN. The largest market by far | **HYBRID's zone** — "Adam + self-aware states". Biggest market |
+| **SGD + momentum** | Classic vision classification (ResNet/ImageNet); generalises well | **PURE's zone** |
+| **Muon** | NEW: in PyTorch core since 2.9 (`torch.optim.Muon`). Frontier LLM pretraining: ~2× cheaper, ~2/3 of Adam's steps, −33% optimizer memory. Kimi K2, GLM-4.5, Moonlight. Variants NorMuon/AdaMuon/Dion | **TWO AXES** — see below |
+| **Lion / Adam-mini / GaLore** | Memory-efficient, large vision/LLM | Comparison baselines |
+| **Adafactor / LAMB** | Memory-bound, large-batch (T5) | Not our field |
+
 ## Positioning (two axes vs the market)
 - **Speed / cost of LLM pretraining** — Muon owns this (PyTorch-core, ~2× cheaper).
   We do NOT compete here.
 - **Accuracy on hard tasks** — PURE owns this: measured 0.6773 > Muon 0.6621, every
-  seed. Plus the moat no incumbent has: **self-aware states + low variance +
-  toggleable sphere modes**. The huge applied market (fine-tune, non-frontier DL)
-  runs on Adam/AdamW and suffers from forgetting, dirty data, non-reproducibility —
-  that is our ground.
+  seed (at +24% wall-time). Plus the moat no incumbent has: **self-aware states +
+  low variance + toggleable sphere modes**. The huge applied market (fine-tune,
+  non-frontier DL) runs on Adam/AdamW and suffers from forgetting, dirty data,
+  non-reproducibility — that is our ground.
+- **HYBRID = Adam's speed (+2–3% overhead) with better-than-Adam accuracy**
+  (+1.3pp clean, **+2.4pp on dirty labels**); −0.3pp behind Muon on clean.
+  Whether our noise win holds against Muon/Lion is the open question being measured.
 
 ## Core (all fields)
 - **PURE** — hard-task accuracy (vision / difficult classification). Slower.

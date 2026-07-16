@@ -65,6 +65,16 @@ variance figures include backend noise; now pinned, pending re-measure.
   (3/3 seeds worse). Faster state flow COSTS retention; the anti-thrash dwell
   earns its keep. (dwell 0≡1 by construction: the counter hits 1 before the check.)
 
+**Sleep-depth sweep (`--replay-batches`) — VOIDED by a bug we found through it.**
+Results were non-monotonic (8 → 0.2877, 32 → 0.2606, 64 → 0.3030), systematic per
+seed. Cause: the task loop snapped the psyche to CURIOUS and only THEN ran the
+sleep, whose optimizer steps advanced the state machine straight back out — so
+`--replay-batches` silently controlled which state the new task began in. The sweep
+measured a state lottery, not rehearsal depth. **rb64 = 0.3030 is NOT claimed.**
+Fixed in `bd74c2f` (sleep runs first — it belongs to the boundary; the CURIOUS snap
+fires when the new task genuinely begins); sweep to be re-run clean. The capacity
+verdict above STANDS — all of it ran at n_batches=8, so the confound was constant.
+
 ### Label noise (CIFAR-100, 20% corrupted, 30 ep, 3 seeds) — §3 OVERTURNED
 
 | optimizer | seeds | mean | time |

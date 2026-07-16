@@ -5,6 +5,39 @@ results stay comparable and honest. Every claim in [RESULTS.md](RESULTS.md)
 names one of these; every candidate in [CANDIDATES.md](CANDIDATES.md) is waiting
 on one.
 
+## Lessons — each one cost us a wrong verdict
+
+Read these before trusting any number. Every one is a real mistake we made.
+
+1. **A blind metric hides the thing you are measuring.** Continual class-IL
+   (single head, argmax over all classes) scores old tasks ~0 for EVERY method —
+   it cannot see retention. We ran replay/synaptic/resonant verdicts on it for
+   weeks. **Retention is judged on Task-IL only.**
+2. **A non-monotonic response to a knob = STOP and find the confound. Do not take
+   the best number.** The `--replay-batches` sweep gave 8→0.2877, 32→0.2606,
+   64→0.3030. Taking rb64 as "replay works, ship 64" would have shipped a number
+   driven by a BUG (the sleep phase was burning the new-task CURIOUS snap). A knob
+   that doesn't answer monotonically is being driven by something else.
+3. **Check whether our own mechanisms fight each other.** `notify_new_task()` and
+   `sleep_consolidate` were each correct alone; together the sleep's optimizer
+   steps advanced the psyche straight out of the CURIOUS snap the new task was
+   supposed to start in. Before judging a mechanism, look at its NEIGHBOURS in the
+   loop.
+4. **Never judge a mechanism useless from numbers without checking the CONCEPTION
+   first.** meta_tuner and Fisher were both declared dead while implemented as
+   something other than what was intended (meta_tuner = an lr-scaler instead of a
+   self-learned state rhythm; Fisher = a static EWC penalty instead of a
+   mutual-touch importance map). The embodiment was wrong, not the idea.
+5. **A mechanism must be measured on ITS OWN profile — and starved mechanisms lie.**
+   Replay looked dead at buffer 64 (for 90 classes). At a fair buffer it helps.
+   Conversely neuroplastic was given its native noise profile, gained nothing, and
+   is therefore OUT — that verdict is honest precisely because the profile was right.
+6. **Do the arithmetic before spending a run.** We swept replay capacity to 5000;
+   only ~1950 batches are ever banked (10 tasks × 195), so 2000 already held
+   everything and 5000 was byte-identical. One credit for a guaranteed no-op.
+7. **Faster is not automatically better.** Free-flowing states (`--dwell 0/1`) cost
+   retention 3/3 seeds. `dwell=2` is a fix for real thrash, not a human affectation.
+
 ## Rules that make a run valid
 - **Fresh `--results-dir` every run.** Reusing a folder makes the resume-skip
   print stale rows as "results" and compute nothing.
