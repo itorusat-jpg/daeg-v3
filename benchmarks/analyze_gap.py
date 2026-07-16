@@ -32,6 +32,12 @@ def _matched_fit(d: pd.DataFrame, k: int = 3):
 
     ref = max over optimizers of (their best train_loss) -- the easiest level
     that is still inside everyone's range, so nobody is extrapolated.
+
+    CAVEAT (found 2026-07-16): the reference is set by the WORST learner. If a
+    dead variant is in the frame (neuroplastic never got below train_loss 1.73)
+    it drags the comparison into the first ~10 epochs, where the readout is
+    early-training SPEED, not generalization. Exclude dead variants with
+    --exclude, or the table answers a different question than you think.
     """
     ref = d.groupby("optimizer").train_loss.min().max()
     out = []
@@ -42,7 +48,7 @@ def _matched_fit(d: pd.DataFrame, k: int = 3):
     return ref, sorted(out, key=lambda r: -r[1])
 
 
-def report(path: str) -> None:
+def report(path: str, exclude: set[str] | None = None) -> None:
     if not os.path.exists(path):
         print(f"\n[skip] {path} — not found")
         return
@@ -51,6 +57,11 @@ def report(path: str) -> None:
     if not need.issubset(df.columns):
         print(f"\n[skip] {path} — columns {sorted(df.columns)}")
         return
+    if exclude:
+        dropped = sorted(set(df.optimizer) & exclude)
+        df = df[~df.optimizer.isin(exclude)]
+        if dropped:
+            print(f"\n[excluded from the frame: {', '.join(dropped)}]")
     print(f"\n{'=' * 66}\n{path}")
     for ds in df.dataset.unique():
         d = df[df.dataset == ds]
@@ -71,9 +82,14 @@ def report(path: str) -> None:
 
 
 def main() -> None:
-    paths = sys.argv[1:] or _DEFAULT
-    for p in paths:
-        report(p)
+    args = sys.argv[1:]
+    exclude = set()
+    if "--exclude" in args:
+        i = args.index("--exclude")
+        exclude = {s for s in args[i + 1].split(",") if s}
+        args = args[:i] + args[i + 2:]
+    for p in args or _DEFAULT:
+        report(p, exclude)
     print("\n=== GEN-GAP ANALYSIS DONE ===")
 
 
