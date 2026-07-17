@@ -50,6 +50,23 @@ story. Test-status: see [CANDIDATES.md](../../docs/CANDIDATES.md); proven number
 - **Finance / markets (Stage-A):** replay/sleep (drift) + goldbal (auditability).
 - **General applied / fine-tune (biggest):** HYBRID default; PURE for the hard cases.
 
+## Gaming & graphics (analyzed 2026-07-17, hypotheses until their profile runs)
+
+| Application | Structure of the task | Our fit | Status |
+|---|---|---|---|
+| **Anti-cheat** | new cheats = drift w/o boundaries; old cheats must stay caught; labels noisy (report-based bans) | synaptic + noise — literally the fraud profile | **rides the finance validation for free** — one run, two industries |
+| Game AI / RL (NPC, bots) | notorious seed instability + LR fragility (reproducibility crisis) | stability 5× + out-of-the-box 2-3pp LR spread | hypothesis — needs one cheap RL probe; NEVER measured on RL |
+| Player-stream models (matchmaking, churn, recs) | meta shifts with patches = drift; old cohorts must not be forgotten | stream/synaptic | hypothesis, same profile as fraud |
+| Neural rendering (NeRF/3DGS, upscalers) | per-scene optimization runs; convergence time = render-farm money | restart (plateau escape) + "2× faster to the level" | hypothesis — needs a NeRF-profile probe |
+| Path-tracing denoisers | trained on noisy pairs natively | si noise mode | hypothesis |
+| Generative assets / fine-tunes | Adam market | HYBRID drop-in | covered by core claims |
+
+Other unmapped real fields with the same measured structures: retail/streaming
+recommenders (drift+retention), industrial IoT / predictive maintenance (weak
+noisy sensor signal — si), telecom anomaly detection (stream drift, same shape
+as anti-cheat), ASR dialect fine-tuning without forgetting the base language
+(synaptic verbatim).
+
 ## Discipline
 No mode ships to a field until it wins that field's profile on the honest metric.
 The map is the hypothesis; the proof run is the verdict.
