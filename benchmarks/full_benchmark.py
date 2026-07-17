@@ -479,7 +479,8 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
     # PURE carries prev_grads per param). Includes model+activations, but those
     # are identical across optimizers on the same profile, so the DELTA between
     # rows is the optimizer-state cost.
-    if device.type == "cuda":
+    _cuda = torch.device(device).type == "cuda"   # device arrives as a str
+    if _cuda:
         torch.cuda.reset_peak_memory_stats(device)
 
     epochs_csv = os.path.join(results_dir, "epochs.csv")
@@ -562,7 +563,7 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
               f"v4: LAZY={lazy} refine_cycles={refine}", flush=True)
 
     peak_mb = (torch.cuda.max_memory_allocated(device) / 2**20
-               if device.type == "cuda" else 0.0)
+               if _cuda else 0.0)
     return {"final_acc": acc, "best_acc": best_acc, "peak_mem_mb": peak_mb}
 
 
