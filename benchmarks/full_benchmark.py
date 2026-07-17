@@ -474,6 +474,14 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
         from collections import Counter
         stage_counter = Counter()
 
+    # Д4: peak GPU memory per run -- the buyer's question "what does your
+    # optimizer cost in memory vs Muon" (Muon advertises -33% optimizer state;
+    # PURE carries prev_grads per param). Includes model+activations, but those
+    # are identical across optimizers on the same profile, so the DELTA between
+    # rows is the optimizer-state cost.
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+
     epochs_csv = os.path.join(results_dir, "epochs.csv")
     step = 0
     best_acc = 0.0
@@ -553,7 +561,9 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
         print(f"  {dataset_tag}/{optimizer_name}/s{seed} "
               f"v4: LAZY={lazy} refine_cycles={refine}", flush=True)
 
-    return {"final_acc": acc, "best_acc": best_acc}
+    peak_mb = (torch.cuda.max_memory_allocated(device) / 2**20
+               if device.type == "cuda" else 0.0)
+    return {"final_acc": acc, "best_acc": best_acc, "peak_mem_mb": peak_mb}
 
 
 # ── Incremental CSV / skip logic ──────────────────────────────────────────────
@@ -661,10 +671,11 @@ def main():
                               dwell=args.dwell)
                 _append(os.path.join(args.results_dir, "finals.csv"),
                         ["dataset", "optimizer", "seed", "final_acc",
-                         "best_acc", "total_sec"],
+                         "best_acc", "total_sec", "peak_mem_mb"],
                         [tag, opt_name, seed,
                          f"{res['final_acc']:.5f}", f"{res['best_acc']:.5f}",
-                         f"{time.time() - t0:.0f}"])
+                         f"{time.time() - t0:.0f}",
+                         f"{res['peak_mem_mb']:.0f}"])
     print("ALL DONE", flush=True)
 
 
