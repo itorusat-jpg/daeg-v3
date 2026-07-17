@@ -99,6 +99,14 @@ class SynapticConsolidator:
         self._anchors: list[torch.Tensor] | None = None
         self.consolidated = torch.zeros(shape, dtype=torch.bool, device=device)
 
+        # v7 shadow telemetry (observability only): GRIEF would-trigger — the
+        # pull magnitude suddenly spiking above phi x its own running mean
+        # means the flow is dragging weights AWAY from consolidated anchors
+        # (an old skill is eroding). Counts episodes; changes no behaviour.
+        self.grief_events = 0
+        self._pull_ema = 0.0
+        self._grief_now = False
+
     def observe(self, grad: torch.Tensor) -> None:
         """Обновить метку и (для помеченных узлов) банк якорей по градиенту."""
         imp = grad.detach().abs()
@@ -151,7 +159,19 @@ class SynapticConsolidator:
         # Согласие r∈[0,1]: плотный кластер (малый разброс) = уверенность.
         agreement = torch.clamp(1.0 - spread / scale, min=0.0)
         force = self.pull_cap * agreement * (slow - param)
-        return force * self.consolidated.float()
+        out = force * self.consolidated.float()
+
+        # v7 GRIEF shadow: edge-count pull spikes above phi x running mean.
+        mag = float(out.abs().mean())
+        if self._pull_ema > 0.0 and mag > PHI * self._pull_ema:
+            if not self._grief_now:
+                self.grief_events += 1
+                self._grief_now = True
+        else:
+            self._grief_now = False
+        self._pull_ema = 0.9 * self._pull_ema + 0.1 * mag
+
+        return out
 
 
 if __name__ == "__main__":

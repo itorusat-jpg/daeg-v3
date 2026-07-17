@@ -561,6 +561,13 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
         refine = getattr(sm, "refine_cycles", 0) if sm is not None else 0
         print(f"  {dataset_tag}/{optimizer_name}/s{seed} "
               f"v4: LAZY={lazy} refine_cycles={refine}", flush=True)
+        # v7 shadow telemetry: do the PROPOSED states' triggers exist on this
+        # profile? (probe first, spend credits only where something fires)
+        shadow = getattr(sm, "shadow", None) if sm is not None else None
+        if shadow:
+            counts = ", ".join(f"{k}={v}" for k, v in shadow.items())
+            print(f"  {dataset_tag}/{optimizer_name}/s{seed} "
+                  f"v7 shadow: {counts}", flush=True)
 
     peak_mb = (torch.cuda.max_memory_allocated(device) / 2**20
                if _cuda else 0.0)

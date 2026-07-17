@@ -106,6 +106,24 @@ class DAEGState:
         # truth-better pass). Observability only; no behaviour change.
         self.refine_cycles = 0
 
+        # v7 SHADOW TELEMETRY (observability ONLY -- never touches best_state).
+        # Counts how often each PROPOSED v7 state WOULD fire, so a cheap probe
+        # answers "does this trigger exist on this profile" BEFORE any credits
+        # are spent measuring it (the suspicion lesson: a knob with no
+        # occurrences measures nothing). Edge-triggered: one count per episode.
+        #   BORED    -- calm domination + long stretch without improvement
+        #   EUREKA   -- resonance leaps from dull to find-grade while growing
+        #   STREAK   -- a run of consecutive wins while hunting (азарт)
+        #   OVER_HANG-- OVER held >= 8 ticks (the hang the junction would cut)
+        self.shadow = {"BORED": 0, "EUREKA": 0, "STREAK": 0, "OVER_HANG": 0}
+        self.bored_after = 200         # ticks without improvement = boredom
+        self.streak_len = 5            # consecutive wins that make a streak
+        self._last_improve_age = 0
+        self._prev_resonance = None
+        self._streak = 0
+        self._over_run = 0
+        self._bored_now = False
+
     def update_state_by_frequency(self, current_omega, resonance=None,
                                   improving=None):
         """
@@ -332,6 +350,36 @@ class DAEGState:
         # v6 context_reflect: record committed state for oscillation detection
         if self.context_reflect:
             self._state_history.append(self.current_state)
+
+        # v7 shadow telemetry -- AFTER the commit, reads only, changes nothing.
+        s = self.current_state
+        if improving is True:
+            self._streak = self._streak + 1 if s in ("CURIOUS", "LEARN") else 0
+            self._last_improve_age = self._age
+        else:
+            self._streak = 0
+        if self._streak == self.streak_len:
+            self.shadow["STREAK"] += 1
+        if resonance is not None:
+            if (self._prev_resonance is not None
+                    and resonance >= self.conf_resonance
+                    and self._prev_resonance < 0.7
+                    and improving is True):
+                self.shadow["EUREKA"] += 1
+            self._prev_resonance = resonance
+        if s == "OVER":
+            self._over_run += 1
+            if self._over_run == 8:
+                self.shadow["OVER_HANG"] += 1
+        else:
+            self._over_run = 0
+        stalled = (self._age - self._last_improve_age) >= self.bored_after
+        if stalled and s in ("BALANCE", "LAZY", "PRIDE"):
+            if not self._bored_now:
+                self.shadow["BORED"] += 1
+                self._bored_now = True
+        else:
+            self._bored_now = False
 
         return self.current_state
 

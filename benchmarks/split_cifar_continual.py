@@ -605,6 +605,21 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
         print(f"  {variant}/s{seed} stage counts: {counts}", flush=True)
         print(f"  {variant}/s{seed} v4: LAZY={lazy} refine_cycles={refine}",
               flush=True)
+        shadow = getattr(sm, "shadow", None) if sm is not None else None
+        if shadow:
+            sc = ", ".join(f"{k}={v}" for k, v in shadow.items())
+            print(f"  {variant}/s{seed} v7 shadow: {sc}", flush=True)
+
+    # v7 GRIEF shadow (continual is its native profile): total pull-spike
+    # episodes across all consolidators -- does the erosion trigger exist?
+    # Covers both homes of the mechanism: the bench-level list (synaptic/
+    # symbiosis variants) and the in-optimizer dict (hybrid_synaptic).
+    _syn = getattr(opt, "_synaptic", None)
+    _cons = (list(synaptic) if synaptic is not None
+             else list((_syn or {}).values()))
+    if _cons:
+        grief = sum(c.grief_events for c in _cons)
+        print(f"  {variant}/s{seed} v7 shadow: GRIEF={grief}", flush=True)
 
     acc_final = [_accuracy(model, dl, device) for dl in test_loaders]
     acc_final_ti = [_accuracy_masked(model, dl, TASKS[i], device)
