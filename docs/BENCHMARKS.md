@@ -103,3 +103,37 @@ Read Task-IL. Confirms the continual verdict isn't a TinyCNN artefact.
 ## Health check before trusting any run
 `python -m pytest tests/ -q` must be green (145+ at time of write). A red suite
 means the code under test is not the code you think you are measuring.
+
+## Assistant's recurring-error checklist (2026-07-17) — check BEFORE issuing commands
+
+Every item below is a mistake I actually made this week, some twice. Run down
+this list before handing Kirill any Colab cell or declaring any verdict.
+
+**Issuing runs:**
+1. **Dead knob** (made 3×: EWC λ, --lr-mult, Muon adam_lr): does the flag reach
+   the FORMULA, not just the signature? Contract test + byte-identical results
+   across knob values = the tell.
+2. **Implicit default** (cost 5 credits: --dataset defaulted to cifar10): write
+   `--datasets`/`--dataset` EXPLICITLY in every command, always.
+3. **Resumability trap**: same (dataset, optimizer, seed) triple in an old
+   results-dir is silently SKIPPED — a re-run of changed code in an old dir
+   measures NOTHING and looks like success. New code ⇒ new results-dir, always.
+4. **Assumed runtime state** (made 2×): Colab resets wipe /content. Every block
+   starts with the mount+clone setup cell; never `git pull` alone.
+5. **No end-to-end smoke** (device-str crash reached the GPU): pytest green is
+   NOT enough — run `--smoke` through the actual bench before issuing commands.
+6. **Multi-line paste** mangles in Colab: one-liner `!` cells only.
+
+**Reading results:**
+7. **Seed-to-mean comparison** (did it with suspicion): compare seed 42 to
+   seed 42, never a seed to a mean — seed variance can exceed the effect.
+8. **Judging by folder timestamp / assuming still-running**: open the actual
+   CSV on Drive.
+9. **Wrong test expectation, then "fixing" the code**: when a test fails, first
+   ask which is wrong — the expectation or the behaviour (twice the test was
+   wrong: CONF-flash sequence, cosine leap size).
+10. **Declaring victory from FINAL numbers**: check matched-fit (fitting ≠
+    generalization) and exclude dead variants from the reference level.
+11. **Combining proven singles without measuring the pair** (si+sur, sleep+snap
+    both strangled): compositions get their own run before any combined mode
+    ships.
