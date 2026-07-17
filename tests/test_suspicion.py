@@ -66,6 +66,7 @@ def test_junction_resolves_to_learn_when_still_growing():
     # v6.1 (Kirill 2026-07-17): sustained suspicion is a verdict, not a home.
     # Growing -> the problem is small -> study it in motion (LEARN).
     sm = DAEGState(suspicion=True)
+    sm.suspicion_junction = True
     sm.current_state = "CONF"
     s = _drive(sm, 12, improving=True)
     assert s == "LEARN"
@@ -74,6 +75,7 @@ def test_junction_resolves_to_learn_when_still_growing():
 def test_junction_resolves_to_curious_when_stalled():
     # Stalled (improving unknown) -> need another angle (CURIOUS).
     sm = DAEGState(suspicion=True)
+    sm.suspicion_junction = True
     sm.current_state = "CONF"
     s = _drive(sm, 12, improving=None)
     assert s == "CURIOUS"
@@ -83,6 +85,7 @@ def test_collapse_mid_check_still_falls_to_fool():
     # The junction never shields an earned fall: collapse during the check
     # -> FOOL immediately, as before.
     sm = DAEGState(suspicion=True)
+    sm.suspicion_junction = True
     sm.current_state = "CONF"
     _drive(sm, 4, improving=True)          # committed in SUSPICION, checking
     s = _drive(sm, 3, improving=False)
@@ -93,11 +96,25 @@ def test_dissolved_signal_exits_through_normal_flow():
     # False alarm: the signal rings true again -> ordinary flow, no forced
     # LEARN/CURIOUS verdict, and the check counter resets.
     sm = DAEGState(suspicion=True)
+    sm.suspicion_junction = True
     sm.current_state = "CONF"
     _drive(sm, 2, improving=True)          # suspicion begins
     s = _drive(sm, 6, omega=0.944, resonance=0.9, improving=None)
     assert s == "BALANCE"
     assert sm._suspicion_dwell == 0
+
+
+def test_default_is_v1_the_check_may_last():
+    # VERDICT 2026-07-17 (daeg_s6/suspicion_v2): the junction LOST 3/3 seeds
+    # (0.6564 vs v1 0.6619; FOOL 84/85/67 vs 63/65/59). The incubation IS the
+    # value -- sustained damped caution protects against subtle self-deception
+    # ("ложная эврика"). Default flag False = the PROVEN v1: suspicion may
+    # last as long as the signal does, no forced verdict.
+    sm = DAEGState(suspicion=True)
+    assert sm.suspicion_junction is False
+    sm.current_state = "CONF"
+    s = _drive(sm, 12, improving=True)
+    assert s == "SUSPICION"                # still checking -- and that's right
 
 
 def test_junction_does_not_exist_when_suspicion_off():

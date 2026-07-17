@@ -37,6 +37,12 @@ Read these before trusting any number. Every one is a real mistake we made.
    everything and 5000 was byte-identical. One credit for a guaranteed no-op.
 7. **Faster is not automatically better.** Free-flowing states (`--dwell 0/1`) cost
    retention 3/3 seeds. `dwell=2` is a fix for real thrash, not a human affectation.
+8. **You may cut EMPTY hangs; a check's duration is its worth.** The suspicion v2
+   "junction" (force a verdict after 3 ticks) lost to the lingering v1 on 3/3 seeds
+   (0.6564 vs 0.6619; FOOL up 63→84): sustained damped caution during "не звенит"
+   was doing real protective work against subtle self-deception (Kirill's "ложная
+   эврика" — the smarter the system, the thinner its lies). Third instance of the
+   law after dwell 0/1; it also mandates the incubation step in any future EUREKA.
 
 ## Rules that make a run valid
 - **Fresh `--results-dir` every run.** Reusing a folder makes the resume-skip

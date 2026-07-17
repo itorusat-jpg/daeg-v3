@@ -67,13 +67,17 @@ class DAEGState:
         # another side; permanent forward motion is itself PRIDE). Derived like
         # LAZY: no frequency slot of its own, so nothing is displaced.
         self.suspicion = suspicion
-        # v6.1 (Kirill 2026-07-17): the junction ("стык") -- suspicion must
-        # RESOLVE, not linger. A human can hang in suspicion for days
-        # (prejudice, indecision); the machine's advantage is that a check is
-        # an ACT, not a residence. After verify_ticks of sustained suspicion
-        # the verdict is in: the problem is real (else the signal would have
-        # dissolved) but not a collapse (else FOOL) -> route to a COMPUTING
-        # state and keep moving.
+        # v6.1 junction ("стык") -- MEASURED AND REJECTED as a default
+        # (2026-07-17, daeg_s6/suspicion_v2): forcing suspicion to resolve
+        # after verify_ticks LOST to the lingering v1 on 3/3 seeds
+        # (0.6564 vs 0.6619; FOOL 84/85/67 vs 63/65/59). The incubation IS
+        # the value: sustained 0.85-damped caution protects against the
+        # subtle self-deception Kirill named "ложная эврика" -- cutting the
+        # check short returns the system under fire too early. Same law as
+        # dwell 0/1: you may cut EMPTY hangs, but a check's duration is its
+        # worth. Kept behind an opt-in flag as the archived experiment;
+        # default False = the proven v1 behaviour.
+        self.suspicion_junction = False
         self._suspicion_dwell = 0
         self.suspicion_verify_ticks = 3
 
@@ -195,20 +199,17 @@ class DAEGState:
                 and improving is not False):
             best_state = "SUSPICION"
 
-        # v6.1 (Kirill 2026-07-17): the junction -- suspicion RESOLVES instead
-        # of hanging (s42 telemetry showed 223 ticks of it). Sustained
-        # suspicion past verify_ticks means the check confirmed a real-but-not-
-        # collapsing problem: still growing -> LEARN (small problem, study it
-        # in motion); stalled -> CURIOUS (need another angle). A collapse still
-        # falls to FOOL at any moment (the block above requires improving is
-        # not False), and a dissolved signal exits through the normal flow --
-        # both untouched. The machine skips the human hang-states by design.
+        # v6.1 junction (opt-in, REJECTED as default -- see __init__ note):
+        # after verify_ticks of sustained suspicion, route the verdict to
+        # LEARN (growing) / CURIOUS (stalled). Collapse still falls to FOOL
+        # at any moment; a dissolved signal exits through the normal flow.
         # The counter is NOT reset when the verdict fires: the raw proposal is
         # still SUSPICION next tick, so the verdict must keep firing until the
         # dwell machinery commits it -- otherwise it is displaced from the
         # pending queue and the check loops forever. Reset happens on leaving
         # the committed SUSPICION state.
-        if (self.suspicion and best_state == "SUSPICION"
+        if (self.suspicion and self.suspicion_junction
+                and best_state == "SUSPICION"
                 and self.current_state == "SUSPICION"):
             self._suspicion_dwell += 1
             if self._suspicion_dwell >= self.suspicion_verify_ticks:

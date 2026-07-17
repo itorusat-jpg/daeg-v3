@@ -230,14 +230,22 @@ HYBRID + RhythmRestart (SGDR-style warm restarts on a φ cadence — the real
   earns +1.55pp; psyche-triggered layers (suspicion micro / fool_reset meso /
   boredom macro / grief memory) each add a measured "when to step back".
 
-### suspicion v1 — verdict (2026-07-17)
+### suspicion — final verdict (2026-07-17): v1 stands, v2 junction REJECTED
 
-50 ep × 3 seeds vs hybrid seed-to-seed: +0.77 / −0.09 / +0.12pp (mean +0.27).
-Does no harm; mechanism works (SUSPICION 200-286 vs FOOL 59-65 — takes ~78%
-of former falls); below the every-seed bar for default-ON. Root cause seen in
-telemetry: v1 hangs in the check for hundreds of ticks without converting it
-to action → v2 "junction" built (`03c536b`): check resolves after 3 ticks to
-LEARN (growing) / CURIOUS (stalled). v2 rerun queued.
+v1 (check may last), 50 ep × 3 seeds vs hybrid seed-to-seed: +0.77 / −0.09 /
++0.12pp (mean +0.27, 0.6619). Does no harm; the split works (SUSPICION takes
+~78% of former falls, FOOL keeps 59-65 earned ones); below the every-seed bar
+for default-ON → stays opt-in.
+
+v2 "junction" (force a verdict after 3 ticks → LEARN/CURIOUS), same protocol
+(`daeg_s6/suspicion_v2`): **0.6616 / 0.6539 / 0.6536 = 0.6564 — LOST 3/3
+seeds to v1** and 2/3 to plain hybrid. Cause measured: FOOL rose 63/65/59 →
+84/85/67 — the early verdict returns the system under fire before the find is
+trustworthy. Kirill predicted the mechanism ("ложная эврика": the smarter the
+system, the thinner its self-deception; a quick 'found it' is often pride).
+**The incubation IS the value** — third instance of the duration law (after
+dwell 0/1). Junction kept behind `suspicion_junction=False` as the archived
+experiment; it also mandates the incubation step in any future EUREKA state.
 
 ### Per-term neuro verdict (2026-07-17, daeg_s5/neuro_terms) — mutual cancellation
 
