@@ -175,6 +175,37 @@ psyche to CURIOUS, which turns out to be cosmetic for retention.
 buffer, no sleep, and no task-boundary signals of any kind — stream-ready.**
 Remaining scale-up (not gates): ResNet backbone, seeds 3-4.
 
+### Big session 2026-07-17 (daeg_s5) — claim-hardening results
+
+**Claim #1 SURVIVED its own attack.** Canonical Muon (author's layer recipe) at
+its swept-best LR (×0.3), 50 ep × 3 seeds: **0.6655** (0.6623/0.6654/0.6689) vs
+PURE 0.6773 — every PURE seed above every Muon seed. Margin narrowed 1.5→1.2pp
+but stands vs a fully-fed opponent. (muon_canon tuned > legacy muon 0.6621.)
+
+**Out-of-the-box claim PROVEN (15-ep LR sweep ×0.3/×1/×3, seed 42):** accuracy
+range across LR: hybrid **2.3pp** (best at its default ×1), pure **3.0pp** (mildly
+prefers ×0.3) vs muon_canon **6.7pp**, adam **≥18pp** (0.5863→0.4043 at ×3).
+Fixed en route: --lr-mult was a dead knob for every daeg_* variant (dead-knob #3);
+Muon's auxiliary adam_lr deliberately stays at its default (favors the competitor).
+
+**Memory (Д4) CLOSED:** peak GPU pure/hybrid 459MB = adam 458MB; muon family
+447-448MB (−2.4%). Our memory cost over Adam is zero; Muon's saving is marginal
+here (activations dominate). Muon's axis confirmed: early speed (3-ep probe:
+muon_canon 0.53 vs our 0.35).
+
+**Second dataset (cifar10 @ 20% noise, 30 ep × 3 seeds):** adam 0.8489 ≈ pure
+0.8481 ≈ hybrid 0.8455 > muon_canon 0.8410. Honest scope for claim #2: "better
+on dirty data" is a HARD-task property (cifar100); easy tasks give parity —
+matches our own old cifar10 history. Two extras: **Muon is last on noise on both
+datasets** (a repeatable weakness of the frontier competitor), and **pure's seed
+spread is 5× tighter than Adam's** (0.0026 vs 0.0134) — stability as its own
+emerging claim (regulated spheres).
+
+**Retention scales to a real backbone (ResNet-18, split-CIFAR-100, Task-IL):**
+hybrid_synaptic **0.2804** (0.2736/0.2973/0.2704) vs adam 0.1246 = **2.25×**,
+all seeds separated. The "toy-net-only" caveat on claim #4 is closed
+(TinyCNN gave 2.43×; the mechanism transfers nearly 1:1).
+
 ### Standing caveat on every Muon comparison
 
 Our `muon` baseline is **non-canonical** (first layer + head go through Muon;
