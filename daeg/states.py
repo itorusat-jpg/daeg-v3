@@ -67,6 +67,15 @@ class DAEGState:
         # another side; permanent forward motion is itself PRIDE). Derived like
         # LAZY: no frequency slot of its own, so nothing is displaced.
         self.suspicion = suspicion
+        # v6.1 (Kirill 2026-07-17): the junction ("стык") -- suspicion must
+        # RESOLVE, not linger. A human can hang in suspicion for days
+        # (prejudice, indecision); the machine's advantage is that a check is
+        # an ACT, not a residence. After verify_ticks of sustained suspicion
+        # the verdict is in: the problem is real (else the signal would have
+        # dissolved) but not a collapse (else FOOL) -> route to a COMPUTING
+        # state and keep moving.
+        self._suspicion_dwell = 0
+        self.suspicion_verify_ticks = 3
 
         # v5 (opt-in, default OFF): fool_reset = FOOL as a SHORT collapse that
         # rebounds to growth (a warm restart). See update_state_by_frequency.
@@ -157,6 +166,27 @@ class DAEGState:
         if (self.suspicion and best_state == "FOOL"
                 and improving is not False):
             best_state = "SUSPICION"
+
+        # v6.1 (Kirill 2026-07-17): the junction -- suspicion RESOLVES instead
+        # of hanging (s42 telemetry showed 223 ticks of it). Sustained
+        # suspicion past verify_ticks means the check confirmed a real-but-not-
+        # collapsing problem: still growing -> LEARN (small problem, study it
+        # in motion); stalled -> CURIOUS (need another angle). A collapse still
+        # falls to FOOL at any moment (the block above requires improving is
+        # not False), and a dissolved signal exits through the normal flow --
+        # both untouched. The machine skips the human hang-states by design.
+        # The counter is NOT reset when the verdict fires: the raw proposal is
+        # still SUSPICION next tick, so the verdict must keep firing until the
+        # dwell machinery commits it -- otherwise it is displaced from the
+        # pending queue and the check loops forever. Reset happens on leaving
+        # the committed SUSPICION state.
+        if (self.suspicion and best_state == "SUSPICION"
+                and self.current_state == "SUSPICION"):
+            self._suspicion_dwell += 1
+            if self._suspicion_dwell >= self.suspicion_verify_ticks:
+                best_state = "LEARN" if improving is True else "CURIOUS"
+        elif self.current_state != "SUSPICION":
+            self._suspicion_dwell = 0
 
         # v3: the infant's designed exit is curiosity (child explores) --
         # a young system leaving INIT goes to CURIOUS unless it is headed
