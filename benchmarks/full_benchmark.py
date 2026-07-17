@@ -252,11 +252,11 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
     if name == "daeg_alchemy":
         # scheduler attached in run_one (needs the optimizer instance)
         from daeg import AdamWithDAEGModulation
-        return AdamWithDAEGModulation(params, lr=1e-3,
+        return AdamWithDAEGModulation(params, lr=1e-3 * m,
                                       use_meta_tuner=False), None
     if name == "daeg_goldbal":
         from daeg import AdamWithDAEGModulation
-        opt = AdamWithDAEGModulation(params, lr=1e-3, use_meta_tuner=False)
+        opt = AdamWithDAEGModulation(params, lr=1e-3 * m, use_meta_tuner=False)
         _goldbal_wrap(opt.continuum)
         return opt, None
     if name == "adamw":
@@ -283,7 +283,7 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
         return DAEGModulated(base), None
     if name == "daeg_hybrid":
         from daeg import AdamWithDAEGModulation
-        return AdamWithDAEGModulation(params, lr=1e-3,
+        return AdamWithDAEGModulation(params, lr=1e-3 * m,
                                       use_meta_tuner=False), None
     if name in ("daeg_hybrid_neuro", "daeg_hybrid_synaptic",
                 "daeg_hybrid_modes"):
@@ -293,7 +293,7 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
         #   synaptic -> continual retention (see split_cifar_continual, Task-IL)
         from daeg import AdamWithDAEGModulation
         return AdamWithDAEGModulation(
-            params, lr=1e-3, use_meta_tuner=False,
+            params, lr=1e-3 * m, use_meta_tuner=False,
             neuroplastic=name in ("daeg_hybrid_neuro", "daeg_hybrid_modes"),
             synaptic=name in ("daeg_hybrid_synaptic", "daeg_hybrid_modes"),
         ), None
@@ -306,7 +306,7 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
         # Alone, one may win. This closes the psilocybin question either way.
         from daeg import AdamWithDAEGModulation
         return AdamWithDAEGModulation(
-            params, lr=1e-3, use_meta_tuner=False,
+            params, lr=1e-3 * m, use_meta_tuner=False,
             neuroplastic=dict(
                 self_inhibition=name == "daeg_hybrid_neuro_si",
                 surround_suppression=name == "daeg_hybrid_neuro_sur"),
@@ -325,7 +325,7 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
         # restart matters). generative BALANCE = rest that reaches;
         # fool_reset = FOOL as a short warm-restart with instant rebound.
         from daeg import AdamWithDAEGModulation
-        opt = AdamWithDAEGModulation(params, lr=1e-3, use_meta_tuner=False)
+        opt = AdamWithDAEGModulation(params, lr=1e-3 * m, use_meta_tuner=False)
         if name == "daeg_balance_flow":
             opt.state_manager.generative_balance = True
         else:
@@ -349,7 +349,7 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
         # meta-tuner ON: its designed scenario is noisy data — benchmark it
         # there (--label-noise), not as a default
         from daeg import AdamWithDAEGModulation
-        return AdamWithDAEGModulation(params, lr=1e-3,
+        return AdamWithDAEGModulation(params, lr=1e-3 * m,
                                       use_meta_tuner=True), None
     if name in ("daeg_pure", "daeg_pure_balance_flow"):
         from daeg import DAEGOptimizer, CONFIG_DEFAULT
@@ -361,7 +361,7 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
             # hybrid ~25%), so generative BALANCE (rest that reaches) has its
             # strongest surface here.
             modulator.state_manager.generative_balance = True
-        sgd = torch.optim.SGD(params, lr=cfg["model_params"]["base_lr"],
+        sgd = torch.optim.SGD(params, lr=cfg["model_params"]["base_lr"] * m,
                               momentum=cfg["model_params"]["mu"])
         return sgd, modulator
     raise ValueError(f"unknown optimizer {name!r}")
