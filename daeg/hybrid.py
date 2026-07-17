@@ -88,6 +88,10 @@ STATE_DAMPING = {
                         # CURIOUS's 0.92 (open hunt). Emphatically NOT FOOL's
                         # 0.15 near-freeze: freezing when deceived is a human
                         # emotional reflex; a machine just re-checks and walks on.
+    "BORED": 0.98,      # v7 (opt-in): a TRANSIT state, not a residence -- one
+                        # tick to fire the restart, then out to CURIOUS. The
+                        # action is the scheduler's LR leap; the step passes
+                        # at BALANCE's film (membrane law: strictly < 1).
 }
 
 

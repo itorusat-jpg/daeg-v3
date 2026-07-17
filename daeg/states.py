@@ -118,6 +118,16 @@ class DAEGState:
         self.shadow = {"BORED": 0, "EUREKA": 0, "STREAK": 0, "OVER_HANG": 0}
         self.bored_after = 200         # ticks without improvement = boredom
         self.streak_len = 5            # consecutive wins that make a streak
+
+        # v7 opt-in (default OFF): BOREDOM as a LIVE state -- the macro layer
+        # of the layered rollback (Kirill 2026-07-17: "состояния как сферы").
+        # A machine does not tire, but it CAN be bored: calm + a long stretch
+        # without improvement = the plateau is real. BORED is a transit state
+        # (one tick): it fires a warm-restart signal for the LR scheduler
+        # (consume_bored_restart) and exits straight to CURIOUS. The restart
+        # stops being a timer -- the psyche decides when to step back.
+        self.bored = False
+        self._bored_restart_pending = False
         self._last_improve_age = 0
         self._prev_resonance = None
         self._streak = 0
@@ -224,6 +234,20 @@ class DAEGState:
         if best_state == "PRIDE" and improving is True:
             best_state = "LAZY"
 
+        # v7 opt-in: BOREDOM entry -- calm state proposed while improvement
+        # has been absent for bored_after ticks. Runs BEFORE the LAZY redirect
+        # so a stalled coast can become boredom instead of a routine CURIOUS
+        # nudge (the nudge did not break the plateau; the restart will).
+        if (self.bored and self.current_state != "BORED"
+                and (self._age - self._last_improve_age) >= self.bored_after
+                and best_state in ("BALANCE", "LAZY", "PRIDE", "CONF")):
+            best_state = "BORED"
+
+        # v7: BORED is a junction, never a residence -- one committed tick,
+        # then straight out into the hunt the restart just re-opened.
+        if self.current_state == "BORED":
+            best_state = "CURIOUS"
+
         # v4: laziness must not linger -- the cure is to act NOW, not later.
         # Once lazy, any invitation to settle back into a calm state is
         # redirected into curiosity (act, explore, surpass yourself), unless
@@ -326,8 +350,9 @@ class DAEGState:
         reflex = (
             _fool_rebound
             or _reflect_break
+            or best_state == "BORED"       # v7: the junction enters in a blink
             or (best_state == "CURIOUS"
-                and self.current_state in ("SURPRISE", "LAZY")))
+                and self.current_state in ("SURPRISE", "LAZY", "BORED")))
         threshold = 1 if reflex else self._dwell_min
         if best_state != self.current_state:
             # New state requested — queue it and increment dwell in current
@@ -346,6 +371,14 @@ class DAEGState:
         # v4: one refinement pass = a committed SURPRISE -> CURIOUS return
         if _prev_state == "SURPRISE" and self.current_state == "CURIOUS":
             self.refine_cycles += 1
+
+        # v7: a COMMITTED entry into BORED arms the restart signal (consumed
+        # by the LR scheduler) and resets the stagnation clock -- the next
+        # boredom must be earned by a fresh bored_after of stagnation.
+        if (self.bored and self.current_state == "BORED"
+                and _prev_state != "BORED"):
+            self._bored_restart_pending = True
+            self._last_improve_age = self._age
 
         # v6 context_reflect: record committed state for oscillation detection
         if self.context_reflect:
@@ -383,6 +416,13 @@ class DAEGState:
 
         return self.current_state
 
+    def consume_bored_restart(self) -> bool:
+        """v7: one-shot read of the boredom restart signal (for the LR
+        scheduler). Returns True exactly once per committed BORED entry."""
+        fired = self._bored_restart_pending
+        self._bored_restart_pending = False
+        return fired
+
     def notify_new_task(self):
         """External task-boundary signal (Kirill 2026-07-11: "как только
         новая задача сразу курьёз"). A new task snaps the psyche straight to
@@ -411,5 +451,8 @@ class DAEGState:
             # v6: SUSPICION keeps WORKING while it verifies -- neutral, neither
             # a brake (that is FOOL's 0.5) nor a hunt (CURIOUS's 1.4).
             "SUSPICION": 1.0,
+            # v7: BORED is a one-tick junction; the action is the scheduler's
+            # LR leap, the step itself passes neutrally.
+            "BORED": 1.0,
         }
         return multipliers.get(self.current_state, 1.0)

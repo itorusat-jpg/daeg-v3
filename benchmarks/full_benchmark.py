@@ -311,6 +311,14 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
                 self_inhibition=name == "daeg_hybrid_neuro_si",
                 surround_suppression=name == "daeg_hybrid_neuro_sur"),
         ), None
+    if name == "daeg_bored":
+        # v7 (opt-in): the macro layer of the layered rollback -- warm restart
+        # fired by the BORED state (earned plateau) instead of the phi timer.
+        # BoredScheduler is attached in run_one (needs total_steps + opt).
+        from daeg import AdamWithDAEGModulation
+        opt = AdamWithDAEGModulation(params, lr=1e-3 * m, use_meta_tuner=False)
+        opt.state_manager.bored = True
+        return opt, None
     if name == "daeg_suspicion":
         # v6 (opt-in): SUSPICION added ALONGSIDE fool (nothing displaced).
         # Low resonance without an actual collapse -> verify in motion instead
@@ -462,6 +470,11 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
         from daeg.rhythm import RhythmRestart, RhythmScheduler
         sched = RhythmScheduler(opt, total_steps,
                                 rhythm=RhythmRestart(total_steps))
+    elif optimizer_name == "daeg_bored":
+        # v7: same rollback, but the PSYCHE pulls the trigger (BORED state)
+        # instead of the phi timer. daeg_restart 0.6747 is the bar to beat.
+        from daeg.rhythm import BoredScheduler
+        sched = BoredScheduler(opt, total_steps, opt.state_manager)
     neuro = None
     if optimizer_name == "neuroplastic":
         from daeg.neuroplastic import NeuroplasticModulator

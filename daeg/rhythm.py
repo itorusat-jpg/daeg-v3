@@ -71,7 +71,10 @@ class RhythmRestart:
     def __init__(self, total_steps: int, n_restarts: int = 5,
                  eta_min_factor: float = 0.1):
         self.total_steps = max(1, int(total_steps))
-        n = max(1, int(n_restarts))
+        # n_restarts=0 -> a single cosine cycle spanning the whole run: the
+        # timer never restarts on its own. That is the BoredScheduler mode,
+        # where restarts come from the psyche via force_restart() instead.
+        n = max(0, int(n_restarts))
         # n+1 cycles growing by phi must fill total_steps:
         # T0 * (phi^(n+1) - 1) / (phi - 1) = total_steps
         t0 = self.total_steps * (PHI - 1.0) / (PHI ** (n + 1) - 1.0)
@@ -81,6 +84,13 @@ class RhythmRestart:
         self._cycle = 0
         self._cycle_step = 0
         self.restarts_fired = 0    # telemetry: did the rollback ever happen?
+
+    def force_restart(self) -> None:
+        """v7: an external (psyche) rollback -- the cycle restarts NOW, the
+        next lr_factor() returns 1.0 (the jump back up). Used by
+        BoredScheduler: the timer proposes nothing, boredom decides."""
+        self._cycle_step = 0
+        self.restarts_fired += 1
 
     def lr_factor(self) -> float:
         """Cosine within the cycle from 1.0 down to eta_min_factor; the next
@@ -96,6 +106,29 @@ class RhythmRestart:
             self._cycle += 1
             self.restarts_fired += 1
         return factor
+
+
+class BoredScheduler:
+    """v7: the macro layer of the layered rollback -- warm restarts driven by
+    the PSYCHE instead of the phi timer. The lr anneals along one long cosine;
+    when the state machine commits BORED (a real, earned plateau), the cycle
+    restarts and the lr leaps back to base. Compare against RhythmScheduler(
+    RhythmRestart): same rollback, blind cadence vs measured cadence."""
+
+    def __init__(self, optimizer, total_steps: int, state_manager,
+                 eta_min_factor: float = 0.1):
+        self.optimizer = optimizer
+        self.sm = state_manager
+        self.rhythm = RhythmRestart(total_steps, n_restarts=0,
+                                    eta_min_factor=eta_min_factor)
+        self._base_lrs = [g["lr"] for g in optimizer.param_groups]
+
+    def step(self) -> None:
+        if self.sm.consume_bored_restart():
+            self.rhythm.force_restart()
+        f = self.rhythm.lr_factor()
+        for base_lr, group in zip(self._base_lrs, self.optimizer.param_groups):
+            group["lr"] = base_lr * f
 
 
 class RhythmScheduler:
