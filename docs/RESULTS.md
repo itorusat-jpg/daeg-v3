@@ -206,6 +206,39 @@ hybrid_synaptic **0.2804** (0.2736/0.2973/0.2704) vs adam 0.1246 = **2.25×**,
 all seeds separated. The "toy-net-only" caveat on claim #4 is closed
 (TinyCNN gave 2.43×; the mechanism transfers nearly 1:1).
 
+### daeg_restart — Kirill's rollback conception WINS (2026-07-17, daeg_s5)
+
+HYBRID + RhythmRestart (SGDR-style warm restarts on a φ cadence — the real
+"два вперёд, один назад"), clean CIFAR-100, 50 ep × 3 seeds:
+
+| seed | hybrid | muon_canon | **daeg_restart** | pure |
+|---|---|---|---|---|
+| 42 | 0.6618 | 0.6623 | **0.6761** | 0.6829 |
+| 123 | 0.6584 | 0.6654 | **0.6706** | 0.6748 |
+| 456 | 0.6575 | 0.6689 | **0.6774** | 0.6741 |
+| mean | 0.6592 | 0.6655 | **0.6747** | 0.6773 |
+
+- **+1.55pp over hybrid, fully separated** (min 0.6706 > max hybrid 0.6618).
+- **Beats canonical tuned Muon every-seed-above-every-seed** (min 0.6706 >
+  max 0.6689) — the second headline-grade claim.
+- **≈PURE accuracy (−0.26pp, inside seed spread) at hybrid+7% cost** (2270s
+  vs pure 2596s, hybrid 2126s) → "PURE-class accuracy at Adam-class cost".
+  Candidate flagship config for v1.0.
+- The rollback is visible in the curves: loss jumps at each restart
+  (e.g. s456 ep31: 1.01→1.32), accuracy dips, then re-climbs HIGHER.
+- v1.1 direction (layered rollback): the φ-timer restart is BLIND and already
+  earns +1.55pp; psyche-triggered layers (suspicion micro / fool_reset meso /
+  boredom macro / grief memory) each add a measured "when to step back".
+
+### suspicion v1 — verdict (2026-07-17)
+
+50 ep × 3 seeds vs hybrid seed-to-seed: +0.77 / −0.09 / +0.12pp (mean +0.27).
+Does no harm; mechanism works (SUSPICION 200-286 vs FOOL 59-65 — takes ~78%
+of former falls); below the every-seed bar for default-ON. Root cause seen in
+telemetry: v1 hangs in the check for hundreds of ticks without converting it
+to action → v2 "junction" built (`03c536b`): check resolves after 3 ticks to
+LEARN (growing) / CURIOUS (stalled). v2 rerun queued.
+
 ### Standing caveat on every Muon comparison
 
 Our `muon` baseline is **non-canonical** (first layer + head go through Muon;
