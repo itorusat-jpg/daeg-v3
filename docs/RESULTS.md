@@ -239,6 +239,24 @@ telemetry: v1 hangs in the check for hundreds of ticks without converting it
 to action → v2 "junction" built (`03c536b`): check resolves after 3 ticks to
 LEARN (growing) / CURIOUS (stalled). v2 rerun queued.
 
+### Per-term neuro verdict (2026-07-17, daeg_s5/neuro_terms) — mutual cancellation
+
+CIFAR-100 @ 20% noise, 30 ep × 3 seeds, vs plain hybrid seed-to-seed:
+
+| variant | seeds | mean | vs hybrid |
+|---|---|---|---|
+| **neuro_si** (self-inhibition alone) | 0.5962/0.5898/0.5845 | **0.5902** | **+0.72pp, 3/3 seeds up** |
+| neuro_sur (surround alone) | 0.5841/0.5887/0.5913 | 0.5880 | +0.50pp, 2/3 seeds |
+| hybrid (no neuro) | 0.5919/0.5773/0.5797 | 0.5830 | — |
+| si+sur together (old run) | — | 0.5824 | ~0 |
+
+**Each term alone beats both together** — mutual cancellation confirmed
+(Kirill's hypothesis from the mechanism: si damps what sur amplifies). §0b's
+"neuro mode earns nothing" verdict is superseded: the MODE was dead, the
+TERMS are alive. **Noise-mode pick: si** (3/3 separation, higher mean; noise
+run at 0.5902 sits within 0.3pp of pure's 0.5930 at hybrid cost). The
+psilocybin branch ships — as one term, not two.
+
 ### Standing caveat on every Muon comparison
 
 Our `muon` baseline is **non-canonical** (first layer + head go through Muon;
