@@ -24,7 +24,8 @@ NAMES = [
     "daeg_soft", "daeg_reflect", "daeg_rhythm", "daeg_restart",
     "daeg_symbiosis",
     "daeg_hybrid_neuro", "daeg_hybrid_synaptic", "daeg_hybrid_modes",
-    "daeg_hybrid_neuro_si", "daeg_hybrid_neuro_sur",
+    "daeg_hybrid_neuro_si", "daeg_hybrid_neuro_sur", "daeg_restart_si",
+    "daeg_bored",
     "daeg_alchemy", "daeg_goldbal",
     "daeg_pure", "daeg_pure_balance_flow",
 ]

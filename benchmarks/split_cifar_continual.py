@@ -165,7 +165,7 @@ def make_variant(name: str, model: nn.Module):
         else:
             base = Muon(model.parameters(), muon_lr=0.02)
         return DAEGModulated(base)
-    if name in ("hybrid", "hybrid_synaptic"):
+    if name in ("hybrid", "hybrid_synaptic", "hybrid_synaptic_restart"):
         # ring-1 modes measured on the CONTINUAL profile (read Task-IL).
         # Unlike the `synaptic` variant -- which wires loop-level consolidators
         # around the AblatedDAEG engine -- these use HYBRID's OWN built-in mode,
@@ -175,7 +175,7 @@ def make_variant(name: str, model: nn.Module):
         from daeg import AdamWithDAEGModulation
         return AdamWithDAEGModulation(model.parameters(), lr=1e-3,
                                       use_meta_tuner=False,
-                                      synaptic=name == "hybrid_synaptic")
+                                      synaptic=name != "hybrid")
     if name in ("daeg_full", "daeg_fisher", "arbiter", "breath", "alchemy",
                 "arbiter_pw", "synaptic", "synaptic_shadow", "synaptic_replay"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
@@ -491,6 +491,14 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
               else None)
     sched = (HybridLRScheduler(opt, multipliers=ALCHEMY_LR)
              if variant in ("alchemy", "omnis") else None)
+    if variant == "hybrid_synaptic_restart":
+        # composition check G: does the warm restart (LR leap) break the
+        # synaptic anchors? The one real risk-junction between the two proven
+        # modes -- measured before any combined profile ships.
+        from daeg.rhythm import RhythmRestart, RhythmScheduler
+        _steps = (len(TASKS) * epochs_per_task
+                  * max(1, len(train_subsets[0]) // batch))
+        sched = RhythmScheduler(opt, _steps, rhythm=RhythmRestart(_steps))
     # synaptic tag-and-capture consolidation: one consolidator per tensor.
     # observe/capture build tags+anchors on the weights that repeatedly
     # matter; from the 2nd task on, pull holds those weights against

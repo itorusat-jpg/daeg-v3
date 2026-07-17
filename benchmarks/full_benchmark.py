@@ -297,6 +297,17 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
             neuroplastic=name in ("daeg_hybrid_neuro", "daeg_hybrid_modes"),
             synaptic=name in ("daeg_hybrid_synaptic", "daeg_hybrid_modes"),
         ), None
+    if name == "daeg_restart_si":
+        # composition check F: the two proven single modes together --
+        # restart (accuracy, +1.55pp clean) + si (noise, +0.72pp). Candidate
+        # for a future "all-round" profile; measured before it ships.
+        # RhythmScheduler is attached in run_one (needs total_steps).
+        from daeg import AdamWithDAEGModulation
+        return AdamWithDAEGModulation(
+            params, lr=1e-3 * m, use_meta_tuner=False,
+            neuroplastic=dict(self_inhibition=True,
+                              surround_suppression=False),
+        ), None
     if name in ("daeg_hybrid_neuro_si", "daeg_hybrid_neuro_sur"):
         # Per-TERM split of the neuro mode. Measured 2026-07-16: the combined
         # mode (self_inhibition + surround) gained NOTHING on its native noise
@@ -464,9 +475,11 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
         # v6 rhythm layer: breathe the LR on a Fibonacci-scaled Pi-wave
         from daeg.rhythm import RhythmScheduler
         sched = RhythmScheduler(opt, total_steps)
-    elif optimizer_name == "daeg_restart":
+    elif optimizer_name in ("daeg_restart", "daeg_restart_si"):
         # Kirill's rollback conception, measured for real: SGDR-style warm
         # restarts on a phi cadence (daeg_rhythm's +/-10% wobble is NOT it).
+        # daeg_restart_si = the same scheduler over the si noise mode
+        # (composition check F).
         from daeg.rhythm import RhythmRestart, RhythmScheduler
         sched = RhythmScheduler(opt, total_steps,
                                 rhythm=RhythmRestart(total_steps))
