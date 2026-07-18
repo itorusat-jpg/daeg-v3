@@ -113,7 +113,8 @@ class Pure(torch.optim.SGD):
                 for p in group["params"]:
                     if p.grad is not None:
                         p.grad = self.modulator.modulate_gradient(
-                            p.grad, probs, float(loss), rhythm, id(p))
+                            p.grad, probs, float(loss.detach()), rhythm,
+                            id(p))
         self._step_no += 1
         return super().step(closure)
 
