@@ -74,6 +74,49 @@ phase loss (PURE's ΦΠ engine is already complex-phase). Two honest seeds:
 | Phase impulse wake (awakening iter-3) | DeepSeek seed #7, SEQUENTIAL and self-gated: refined wake FORM — impulse A·sign(Δgrad)·exp(−Δt/τ) at the inflection, 1-3 steps — only IF awakening-2 shows inflection beats noise; author withdraws it himself otherwise. Probe note: impulse DIRECTION (along the returning gradient vs against) to be settled at probe design | strictly after awakening-2 A/B | REGISTERED, dormant by design |
 | Difficulty score from psyche telemetry | DeepSeek parity conception (easy = unimodal → all optimizers reach the same pit; our matched-fit data agrees: clean = same quality, different SPEED, ep27 vs 49). Measurable score from EXISTING telemetry: state-switch counts + calm-domination onset + grad variance per profile; correlate with our margin across cifar10/cifar100/noise CSVs | FREE (0 credits) — analysis script over paid epochs.csv | QUEUED — product value: predict where DAEG is needed before training |
 
+## DeepSeek FINAL PACKAGE (5 orders, received & assessed 2026-07-18)
+
+**Order 1 — emotion triage (8 transfer / 4 ballast).** Verdicts on his verdicts:
+
+| Emotion | His trigger (our vocabulary) | Our verdict |
+|---|---|---|
+| **РЕШИМОСТЬ (resolve)** | improving=None AND resonance>0.7 → hold course, ignore noise | **#1 pick — SUSPICION's mirror twin** (susp: low-res+not-failing → check; resolve: high-res+not-growing → hold). Fills the real gap: good-resonance plateau currently reads LAZY/BALANCE and gets shaken — resolve says don't touch |
+| ДОВЕРИЕ (trust) | resonance stable >0.7 for N ticks → freeze high-EMA-tag weights | strong, retention axis, cheap; probe: freeze-vs-not on continual |
+| БЛАГОГОВЕНИЕ (awe) | rarity>3σ AND significance AND improving → anchor tag ×2 | strong, retention; feeds synaptic directly |
+| СТЫД (shame) | improving=False AND recent PRIDE → raised regularization (memorize the mistake) | good: links the earned fall to a memory write |
+| ВИНА (guilt) | expectation-actual divergence → micro-rollback of last K steps | overlaps fool_reset/restart layers; queue low |
+| НАДЕЖДА (hope) | resonance rising AND improving | NOT a state — it is the NAME of EUREKA's incubation phase; folds into EUREKA design |
+| СТРАХ (fear) | grad spike + sign flip + low resonance | questionable by his own Order-5 criterion: high overlap with SURPRISE; measure uniqueness first |
+| СМИРЕНИЕ (humility) | post-PRIDE failure → **cut importance tags −30%** | ⚠️ DANGER-FLAGGED: the action ERASES memory (conflicts with 1.63× claim); PRIDE already healed measured (LAZY→CURIOUS). Idea kept, action parked |
+| гнев/отвращение/зависть/тоска | — | ballast, agreed on all four (гнев≈OVER; тоска = energy-saving without exit) |
+
+**Order 2 — transition matrix.** 3 independent CONVERGENCES with measured
+rules (UNCERT→FOOL only via CURIOUS = our v3 rule; OVER→BALANCE = our queued
+junction; PRIDE→OVER via CONF) — convergence is our best truth-predictor.
+2 CONTRADICTIONS with measured behavior, kept as falsifiable counter-hypotheses,
+NOT adopted (measured wins): his "CONF↔BALANCE = noise" vs our productive
+CONF-flash/CURIOUS recheck loop; his SURPRISE→LEARN vs our measured
+SURPRISE→CURIOUS refine spiral. His "PRIDE→FOOL inevitable" is contradicted
+by our LAZY escape when improving.
+
+**Order 3 — maturity = d′ (ADOPTED as working metric).** d′ = z(HR)−z(FAR):
+HR ← confirmed finds (DeepSeek's metric), FAR ← pride-overturns (Kirill's
+metric) — both absorbed by signal detection theory, O(1) smoothed updates.
+H1/H2 dispute reframed cleanly: "how does τ_incubation depend on d′" —
+same 3 arms, one scientific x-axis.
+
+**Order 4 — RECONSOLIDATION (next memory mechanism).** Trigger: high-tag
+weight actively used (tag>θ AND ||g||>ε AND resonance>0.5) → tag temporarily
+softened (memory becomes plastic when recalled). Closes the loop
+store→sleep→use→update. ⚠️ Probe MUST include a retention-regression guard —
+softening tags can eat the 1.63× claim. Continual profile.
+
+**Order 5 — slot criterion (ADOPTED as house rule).** A derived state earns
+its own frequency slot iff frequency>5% AND uniqueness>0.3 (cos-sim of
+action vectors [lr,momentum,reg,noise]) AND coverage<0.8 (composition of
+existing states explains <80%). Thresholds = placeholders. His worked
+examples match our past decisions (СКУКА stays derived ✓).
+
 ## DeepSeek trio (assessed, no new optimizer test)
 - Holistic → frame for the premium "all modes" product; the assembly test is
   already `omnis`. Duality → weaker single-anchor synaptic (beaten); concept
