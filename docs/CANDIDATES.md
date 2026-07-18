@@ -59,8 +59,11 @@ phase loss (PURE's ΦΠ engine is already complex-phase). Two honest seeds:
 
 | Candidate | What it is | Proof path | Status |
 |---|---|---|---|
-| AWAKENING (weight dormancy) | per-weight vitality = EMA \|grad\|; dormant weights get a tiny wake-up noise kick instead of dying | shadow counter "how many weights sleep" → probe → mechanism (our standard pipeline) | UNRUN — v1.1 candidate #1 from this file |
-| Multi-scale restart cadence | φ-nested restart periods (fast cycle inside slow) over RhythmRestart | after boredom calibration; clean 50ep probe | UNRUN — v1.1 |
+| AWAKENING (weight dormancy) | sleep = \|grad\|<ε₁ AND \|Δw\|<ε₂ over a window (thresholds calibrated by probe); dormant weights woken per-weight by a plain gaussian kick (phase-coupling deferred by law G) | shadow sleep_ratio/wake_events → probe → mechanism → 50ep×3 seed-to-seed | UNRUN — **v1.1 candidate #1** (DeepSeek seed, protocol-confirmed 2026-07-18) |
+| Partial-reset rollback layers | intermediate rollback depths: momentum-only / momentum+sq / full LR-restart, fired by PSYCHE TRIGGERS not timers | one layer at a time into the layered-rollback architecture | UNRUN — v1.1 (replaces the fixed-period "multi-scale cadence" form) |
+| AWAKENING iter-2: adaptive dormancy depth | deeper layers sleep longer (more inertia), shallow wake faster — layer-wise windows; kinship with synaptic's golden-timescale anchors τ_k=τ₀·φ^k | ONLY IF iter-1 proves dormancy exists; A/B vs uniform window | QUEUED behind iter-1 (DeepSeek seed #2a) |
+| AWAKENING iter-2: resonant wake | wake on the weight's own gradient INFLECTION (signal returning) instead of scheduled noise — trigger-based, matches the earned-trigger law | A/B vs plain noise wake inside iter-2 | QUEUED (DeepSeek seed #2b — the more promising wake variant) |
+| Sleeper triage via synaptic tags | dormant + high importance-tag = MEMORY (protect/keep asleep); dormant + never-important = decay toward zero (recycle) — bridges dormancy to existing SynapticConsolidator tags | after iter-1; continual + clean profiles | QUEUED (DeepSeek seed #3, mapped onto our synaptic machinery) |
 
 ## DeepSeek trio (assessed, no new optimizer test)
 - Holistic → frame for the premium "all modes" product; the assembly test is
