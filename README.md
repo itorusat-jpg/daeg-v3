@@ -8,6 +8,10 @@ with switchable, individually proven capabilities) and **DAEG-PURE**
 (the maximum-accuracy engine). Local library only — no network, no
 telemetry export, nothing leaves your machine.
 
+Русскоязычная версия: [README_RU.md](README_RU.md) (краткая) и
+[ИНСТРУКЦИЯ_ПОШАГОВО.md](ИНСТРУКЦИЯ_ПОШАГОВО.md) (подробная, для тех,
+кто впервые видит терминал).
+
 ## Install
 
 ```bash
