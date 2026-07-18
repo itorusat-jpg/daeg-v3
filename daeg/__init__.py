@@ -50,11 +50,15 @@ from daeg.memory        import DAEGMemory
 from daeg.configs       import CONFIG_DEFAULT, CONFIG_MASTER
 from daeg._constants    import PHI, PHI_INV, PHI_SQ
 
+# v1.0 product surface (two products, measured profiles)
+from daeg.api import Hybrid, Pure, MeasuredIncompatibilityError
+
 __version__ = "4.0.0-rc"   # v4 "спящий синапс": replay-sleep in-core + neuroplastic opt-in
 __author__  = "Pavlov Kirill Leonidovich"
 __email__   = "itorusat@gmail.com"
 
 __all__ = [
+    "Hybrid", "Pure", "MeasuredIncompatibilityError",
     # 1. PURE
     "DAEGOptimizer",
     # 2. HYBRID

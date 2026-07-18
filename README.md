@@ -1,117 +1,103 @@
-# DAEG — Adaptive Gradient Modulation for PyTorch
+# DAEG v1.0 — Self-Aware Optimizers for PyTorch
 
 Copyright (c) 2026 Pavlov Kirill Leonidovich <itorusat@gmail.com>
 All rights reserved. Proprietary. See LICENSE.
 
-One self-contained repository: the optimizer family (`daeg/`), the
-training telemetry suite (`daeg/studio/`), every benchmark that produced
-the numbers below (`benchmarks/`), and 94 tests (`tests/`).
+Two products in one package: **DAEG-HYBRID** (a drop-in Adam replacement
+with switchable, individually proven capabilities) and **DAEG-PURE**
+(the maximum-accuracy engine). Local library only — no network, no
+telemetry export, nothing leaves your machine.
 
-## Install & quickstart
+## Install
 
 ```bash
 pip install -e .
 ```
 
-```python
-from daeg import AdamWithDAEGModulation   # drop-in Adam replacement
-
-optimizer = AdamWithDAEGModulation(model.parameters(), lr=1e-3)
-# ...standard training loop, nothing else changes
-```
-
-## Measured results (full record: docs/RESULTS.md)
-
-Colab T4, 3 seeds, vs Adam / AdamW / Lion:
-
-| final acc | CIFAR-10 | CIFAR-100 | covtype |
-|---|---|---|---|
-| best baseline | 0.9052 (Lion) | 0.6575 (Lion) | **0.9330 (Adam)** |
-| DAEG_HYBRID | 0.9044 | 0.6608 | 0.9314 |
-| DAEG_PURE | **0.9063** | **0.6796** | 0.9282 |
-
-- Advantage **grows with task difficulty** (+3.6pp over Adam on
-  CIFAR-100, every seed above every baseline seed); parity on easy tasks.
-- Sequential-task retention (split-CIFAR): **+53%** knowledge retained
-  vs Adam, consistent across all seeds.
-- Transformer fine-tune (DistilBERT): parity at normal budgets with
-  **5× lower** run-to-run variance.
-- Seed-to-seed variance is the smallest in the field in almost every
-  benchmark — predictability is a core property, not a side effect.
-
-## Modes table — what to enable and why
-
-Every mode below is unit-tested AND benchmark-judged (no unverified
-features policy). Evidence: docs/RESULTS.md.
-
-| Mode | How | When to use | Verdict |
-|---|---|---|---|
-| **HYBRID** (default) | `AdamWithDAEGModulation(params, lr)` | everywhere you use Adam | never worse beyond noise; wins on hard tasks; smallest variance |
-| **PURE** | `DAEGOptimizer(cfg)` + SGD (see below) | hard/complex tasks, quality over speed | champion on CIFAR-10/100; 1.4-2.7× slower; mid-pack on easy tabular |
-| **Resonant** | `ResonantDAEG(params, lr)`, `step(x_current=x)` | when old knowledge must not be damaged | zero forgetting on sequential tasks — at the price of slower uptake of new ones |
-| **Fisher** | `use via daeg.fisher` | — | mechanism verified; no measured retention gain → keep off |
-| **Meta-tuner** | `use_meta_tuner=True` | — | no benefit on any tested scenario incl. noisy labels → keep off |
-| **Psyche** | `PsycheHypernetwork` + callback | cognitive telemetry of training | metrics layer; no accuracy claims |
-| **Studio** | `from daeg.studio import TelemetryRecorder, write_dashboard` | monitoring any torch training | per-step states/lr/loss, alerts, offline HTML dashboard |
-| **Fast engine** | `daeg._fast_engine` | — | verified equivalent to reference & faster; becomes PURE's default in v2.3 |
-
-### PURE usage
+## DAEG-HYBRID — replace Adam in two lines
 
 ```python
-from daeg import DAEGOptimizer, CONFIG_DEFAULT
-import copy, torch
+from daeg import Hybrid
 
-cfg = copy.deepcopy(CONFIG_DEFAULT)
-cfg['training']['total_steps'] = total_steps
-daeg = DAEGOptimizer(cfg)
-sgd  = torch.optim.SGD(model.parameters(), lr=cfg['model_params']['base_lr'],
-                       momentum=cfg['model_params']['mu'])
-
-for step, (x, y) in enumerate(dataloader):
-    sgd.zero_grad()
-    logits = model(x)
-    loss = criterion(logits, y)
-    loss.backward()
-    probs = torch.softmax(logits, dim=1).mean(0).detach()
-    for p in model.parameters():
-        if p.grad is not None:
-            p.grad = daeg.modulate_gradient(p.grad, probs, float(loss),
-                                            step / total_steps, id(p))
-    sgd.step()
+opt = Hybrid(model.parameters(), lr=1e-3,
+             profile="accuracy",                    # pick a profile below
+             total_steps=epochs * len(train_loader))
+# ...the rest of your training loop is unchanged
 ```
 
-### Studio (telemetry) usage
+| profile | what you get | measured (CIFAR-100, vs honestly tuned rivals) |
+|---|---|---|
+| `None` | Adam + self-aware step gating | 0.6592 vs Adam 0.6464 (50 ep, 3 seeds) |
+| `"accuracy"` | + warm restarts | **0.6767 (5 seeds)** — above canonically configured, LR-tuned Muon (0.6655) on every seed, at Adam-class cost (+7%) |
+| `"noisy"` | + restarts + gradient denoising | **0.5942** @ 20% label noise — the best result we measured on that profile, above even PURE (0.5930) |
+| `"stream"` | learn-without-forgetting | **1.63×** a λ-swept EWC baseline; **2.25×** Adam on ResNet-18 split-CIFAR-100 (Task-IL); no replay buffer, no task-boundary signals |
+
+`"accuracy"`/`"noisy"` cannot be combined with `"stream"`: we measured the
+combination to harm retention (Task-IL 0.2445 vs 0.3041), and the library
+enforces the ban with an exception rather than a warning.
+
+## DAEG-PURE — maximum accuracy
+
+```python
+from daeg import Pure
+
+opt = Pure(model.parameters(), total_steps=epochs * len(train_loader))
+logits = model(x); loss = criterion(logits, y); loss.backward()
+opt.step(logits=logits, loss=loss)     # PURE listens to the model's output
+```
+
+Measured: **0.6773** on clean CIFAR-100 (top of every optimizer we tested,
+every seed above canonical Muon's best seed) and **0.5930** at 20% label
+noise, where the margin is genuine generalization (matched-fit verified),
+at +24% wall-time vs Adam.
+
+## Why teams pick DAEG (all measured; protocols in docs/)
+
+- **Works out of the box.** Accuracy range across a 10× learning-rate span:
+  DAEG 2–3pp; Muon 6.7pp; Adam 18+pp. No hyperparameter sweep needed.
+- **Dirty data is the native profile.** On hard tasks with noisy labels
+  DAEG leads the 2023–24 optimizer field; the frontier competitor (Muon)
+  finished last on noise on both datasets we tested.
+- **Continual streams without oracles.** Retention needs no replay buffer,
+  no sleep phases, no "new task started" signals — verified by ablation.
+- **Zero memory premium.** Peak GPU memory equals Adam's (459 vs 458 MB
+  on the reference profile).
+- **Honest scope.** On easy tasks (CIFAR-10-class) expect parity with
+  Adam, not gains; HYBRID wall-time overhead is +2–7%. Numbers above are
+  research-benchmark scale; domain validation is the current work.
+
+## Companion tooling
 
 ```python
 from daeg.studio import TelemetryRecorder, write_dashboard
 
 rec = TelemetryRecorder(optimizer, tier="pro")
-# in the loop, after optimizer.step():
-rec.record(loss.item())
-# after training:
-write_dashboard(rec.rows, "run.html", tier="pro")  # standalone offline HTML
+rec.record(loss.item())                 # in the loop, after optimizer.step()
+write_dashboard(rec.rows, "run.html", tier="pro")   # offline HTML, no network
 ```
 
-## Benchmarks (reproduce every number)
+Advanced/legacy surfaces (`AdamWithDAEGModulation`, `DAEGOptimizer`,
+`ResonantDAEG`, psyche telemetry) remain available for power users; the
+supported v1.0 surface is `Hybrid` and `Pure` above.
+
+## Reproduce every number
 
 ```bash
 python benchmarks/full_benchmark.py --smoke              # plumbing check, CPU
-python benchmarks/full_benchmark.py                      # CIFAR-10/100 + covtype
-python benchmarks/full_benchmark.py --label-noise 0.2    # corrupted-labels regime
-python benchmarks/split_cifar_continual.py               # sequential-task retention
-python benchmarks/finetune_transformer.py                # DistilBERT fine-tune
+python benchmarks/full_benchmark.py --datasets cifar100  # main profile
+python benchmarks/full_benchmark.py --datasets cifar100 --label-noise 0.2
+python benchmarks/split_cifar_continual.py --dataset cifar100
 ```
 
-All benchmarks stream incremental CSVs and resume via skip-logic —
-point `--results-dir` at persistent storage.
+Benchmarks stream incremental CSVs and resume via skip-logic — point
+`--results-dir` at persistent storage. Full measured record:
+`docs/BENCHMARK_REPORT_v1.md`.
 
 ## Tests
 
 ```bash
-python -m pytest -q            # 94 tests
+python -m pytest -q            # 198 tests
 ```
-
-CI runs the full suite on every push.
 
 ## Contact
 
