@@ -265,6 +265,29 @@ TERMS are alive. **Noise-mode pick: si** (3/3 separation, higher mean; noise
 run at 0.5902 sits within 0.3pp of pure's 0.5930 at hybrid cost). The
 psilocybin branch ships — as one term, not two.
 
+### Final block daeg_s6 (2026-07-17/18) — the freeze-v1.0 harvest
+
+- **BOREDOM ties the timer**: daeg_bored 0.6770/0.6682/0.6781 = **0.6744** vs
+  daeg_restart 0.6747 — statistically equal, achieved with ~1 psyche-earned
+  restart vs 6 scheduled ones (s123: trigger never fired — bored_after=200 is
+  strict; calibration is the v1.1 lever). The layered-rollback macro layer is
+  validated as the timer's equal.
+- **RESTART at 5 seeds: 0.6767** (0.6706/0.6761/0.6774/0.6781/**0.6815**) —
+  every seed above canonical tuned Muon's best (0.6689); statistically at
+  PURE's level (0.6773) at hybrid+7% cost. Flagship confirmed.
+- **restart+si = NEW NOISE CHAMPION: 0.5942** (0.5945/0.5909/0.5971) — above
+  si alone (0.5902) and above PURE itself (0.5930) at hybrid cost. First
+  composition that did NOT strangle (vs si: 2/3 seeds, mean +0.40pp; vs plain
+  hybrid: 3/3, +1.1pp). Universal-profile candidate is real.
+- **restart+synaptic INCOMPATIBLE**: Task-IL 0.2445 vs 0.3041 plain synaptic
+  (−6pp, 3/3 seeds worse). **The LR leap breaks the synaptic anchors** — the
+  risk-junction is real. `accuracy` and `stream` profiles stay separate BY
+  MEASURED LAW, not caution. Never ship them combined.
+- **Stability claim honest-sized**: pure noise at 5 seeds 0.5843–0.5992
+  (mean 0.5897), spread ~2× tighter than Adam on cifar100 (the 5× figure was
+  cifar10 3-seed). Still an edge; smaller words.
+- suspicion v2 junction rejected 3/3 (see verdict above); v1 restored.
+
 ### Standing caveat on every Muon comparison
 
 Our `muon` baseline is **non-canonical** (first layer + head go through Muon;
