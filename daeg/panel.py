@@ -123,7 +123,7 @@ class DemoRace:
         restarts = (sched.rhythm.restarts_fired
                     if sched is not None else 0)
         state = getattr(self.daeg, "current_state", "—")
-        return {"adam": float(la), "daeg": float(ld),
+        return {"adam": float(la.detach()), "daeg": float(ld.detach()),
                 "state": str(state), "restarts": int(restarts)}
 
 
