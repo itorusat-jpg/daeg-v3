@@ -143,3 +143,7 @@ this list before handing Kirill any Colab cell or declaring any verdict.
 11. **Combining proven singles without measuring the pair** (si+sur, sleep+snap
     both strangled): compositions get their own run before any combined mode
     ships.
+12. **Stale mirror** (Kirill caught it 2026-07-18): a claim's status in the
+    operating plan still said "needs seeds" after the seeds had RUN. Update
+    the plan/docs THE MOMENT an item closes, in the same working session as
+    the result — a status is either current or it is misinformation.
