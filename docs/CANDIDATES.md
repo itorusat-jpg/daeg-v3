@@ -48,6 +48,20 @@ other-sphere / own-model track. A ring-2 that proves broadly useful migrates in.
 | PURE mode integration | architecture: PURE is a grad-modulator, not an optimizer → modes fold at loop level, not in-step | decide after ring-1 numbers | OPEN decision |
 | DAEG-wrap-of-Lion/Muon (`modulated.py`) | — | — | SHELVED (Kirill: no wrappers on others) |
 
+## From the DeepSeek "fractal optimizer" file (assessed 2026-07-18)
+
+Verdict on the file: parameter poetry — ~90% of its knobs are dead BY
+CONSTRUCTION (its state never updates from training signals; our checklist
+lesson #1 verbatim), and its "architecture growth" multiplies weights by
+φ^k (destroys learning — never take). Duplicates of solved ground: rhythmic
+LR (our wobble ≈0, restart +1.55pp), entropy anti-stuck (restart/BORED),
+phase loss (PURE's ΦΠ engine is already complex-phase). Two honest seeds:
+
+| Candidate | What it is | Proof path | Status |
+|---|---|---|---|
+| AWAKENING (weight dormancy) | per-weight vitality = EMA \|grad\|; dormant weights get a tiny wake-up noise kick instead of dying | shadow counter "how many weights sleep" → probe → mechanism (our standard pipeline) | UNRUN — v1.1 candidate #1 from this file |
+| Multi-scale restart cadence | φ-nested restart periods (fast cycle inside slow) over RhythmRestart | after boredom calibration; clean 50ep probe | UNRUN — v1.1 |
+
 ## DeepSeek trio (assessed, no new optimizer test)
 - Holistic → frame for the premium "all modes" product; the assembly test is
   already `omnis`. Duality → weaker single-anchor synaptic (beaten); concept
