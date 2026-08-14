@@ -235,7 +235,8 @@ def _goldbal_wrap(continuum):
     continuum.update = update
 
 
-def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
+def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0,
+                   bored_after=None):
     """Returns (torch_optimizer, daeg_pure_modulator_or_None). lr_mult scales
     each optimizer's default LR (for a fair --lr-mult sweep around the native
     values of Lion/Muon/etc, so a competitor is never under-served)."""
@@ -339,6 +340,12 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
         from daeg import AdamWithDAEGModulation
         opt = AdamWithDAEGModulation(params, lr=1e-3 * m, use_meta_tuner=False)
         opt.state_manager.bored = True
+        # --bored-after: КАЛИБРОВКА порога скуки. До 2026-08-14 значение было
+        # зашито (200) и недостижимо из CLI -- то есть свип "калибровки" дал бы
+        # пять одинаковых прогонов. Ровно тот мёртвый кноб, который мы ловим
+        # у чужих оптимизаторов. Теперь порог реально доезжает до формулы.
+        if bored_after is not None:
+            opt.state_manager.bored_after = int(bored_after)
         return opt, None
     if name == "daeg_suspicion":
         # v6 (opt-in): SUSPICION added ALONGSIDE fool (nothing displaced).
@@ -432,7 +439,7 @@ def _n_classes(dataset: str, smoke: bool) -> int:
 def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
             results_dir, device, smoke, label_noise=0.0, dataset_tag=None,
             model="smallcnn", num_workers=0, lr_mult=1.0, data_frac=1.0,
-            dwell=None):
+            dwell=None, bored_after=None):
     torch.manual_seed(seed)
     np.random.seed(seed)
     # determinism: uncontrolled cudnn nondeterminism inflates seed-variance,
@@ -465,7 +472,8 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
                           num_workers=num_workers, drop_last=True)
     test_dl = DataLoader(test, batch_size=512, num_workers=num_workers)
     total_steps = epochs * len(train_dl)
-    opt, pure = make_optimizer(optimizer_name, model, total_steps, lr_mult=lr_mult)
+    opt, pure = make_optimizer(optimizer_name, model, total_steps, lr_mult=lr_mult,
+                               bored_after=bored_after)
     # machine-native state rhythm experiment (Kirill): override the state
     # dwell-time. None = default (dwell=2, unchanged). 0/1 = let states flow
     # faster (a machine has no chemical latency). Applies to whichever engine
@@ -679,6 +687,12 @@ def main():
                     help="architecture for cifar10/100; rows are tagged "
                          "<dataset>_r18 for resnet18 so both coexist in "
                          "the same CSVs (tinyimagenet always uses resnet18)")
+    ap.add_argument("--bored-after", type=int, default=None,
+                    help="BOREDOM threshold: ticks without improvement before "
+                         "the earned plateau fires a psyche restart. Default "
+                         "in code is 200 (strict -- on seed 123 it never "
+                         "fired). This is the v1.1 calibration lever: sweep it "
+                         "to try to beat the phi timer (0.6747).")
     ap.add_argument("--dwell", type=int, default=None,
                     help="state-rhythm experiment: min steps a state must hold "
                          "before it may change. Default (unset) = 2. Try 0/1 to "
@@ -718,7 +732,7 @@ def main():
                               label_noise=args.label_noise, dataset_tag=tag,
                               model=args.model, num_workers=args.num_workers,
                               lr_mult=args.lr_mult, data_frac=args.data_frac,
-                              dwell=args.dwell)
+                              dwell=args.dwell, bored_after=args.bored_after)
                 _append(os.path.join(args.results_dir, "finals.csv"),
                         ["dataset", "optimizer", "seed", "final_acc",
                          "best_acc", "total_sec", "peak_mem_mb"],
