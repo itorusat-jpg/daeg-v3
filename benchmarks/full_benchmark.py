@@ -236,7 +236,7 @@ def _goldbal_wrap(continuum):
 
 
 def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0,
-                   bored_after=None):
+                   bored_after=None, sam_rho=0.05):
     """Returns (torch_optimizer, daeg_pure_modulator_or_None). lr_mult scales
     each optimizer's default LR (for a fair --lr-mult sweep around the native
     values of Lion/Muon/etc, so a competitor is never under-served)."""
@@ -252,7 +252,11 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0,
         # Соперник по ОБОБЩЕНИЮ (плоские минимумы). Честная оговорка:
         # стоит ~2x времени (два прохода на шаг) -- это учитывается в
         # колонке sec и должно называться вслух при сравнении.
-        return SAM(params, base_optimizer=torch.optim.SGD, rho=0.05,
+        # --sam-rho: радиус шара, единственный критичный гиперпараметр SAM.
+        # Был зашит (0.05) -> соперника нельзя было настроить. Тот же дефект
+        # справедливости, что и с lambda у EWC: непонастроенный соперник
+        # обесценивает любую нашу победу над ним. Свипать 0.05/0.1/0.2.
+        return SAM(params, base_optimizer=torch.optim.SGD, rho=sam_rho,
                    lr=0.1 * m, momentum=0.9), None
     if name == "neuroplastic":
         # v4 optional addition: Adam + full neuroplastic gradient shaping
@@ -439,7 +443,7 @@ def _n_classes(dataset: str, smoke: bool) -> int:
 def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
             results_dir, device, smoke, label_noise=0.0, dataset_tag=None,
             model="smallcnn", num_workers=0, lr_mult=1.0, data_frac=1.0,
-            dwell=None, bored_after=None):
+            dwell=None, bored_after=None, sam_rho=0.05):
     torch.manual_seed(seed)
     np.random.seed(seed)
     # determinism: uncontrolled cudnn nondeterminism inflates seed-variance,
@@ -473,7 +477,7 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
     test_dl = DataLoader(test, batch_size=512, num_workers=num_workers)
     total_steps = epochs * len(train_dl)
     opt, pure = make_optimizer(optimizer_name, model, total_steps, lr_mult=lr_mult,
-                               bored_after=bored_after)
+                               bored_after=bored_after, sam_rho=sam_rho)
     # machine-native state rhythm experiment (Kirill): override the state
     # dwell-time. None = default (dwell=2, unchanged). 0/1 = let states flow
     # faster (a machine has no chemical latency). Applies to whichever engine
@@ -687,6 +691,11 @@ def main():
                     help="architecture for cifar10/100; rows are tagged "
                          "<dataset>_r18 for resnet18 so both coexist in "
                          "the same CSVs (tinyimagenet always uses resnet18)")
+    ap.add_argument("--sam-rho", type=float, default=0.05,
+                    help="SAM neighbourhood radius -- its ONE critical "
+                         "hyperparameter. Sweep 0.05/0.1/0.2 before claiming "
+                         "any win over SAM: an untuned opponent makes the "
+                         "win worthless (same rule as EWC's lambda).")
     ap.add_argument("--bored-after", type=int, default=None,
                     help="BOREDOM threshold: ticks without improvement before "
                          "the earned plateau fires a psyche restart. Default "
@@ -732,7 +741,8 @@ def main():
                               label_noise=args.label_noise, dataset_tag=tag,
                               model=args.model, num_workers=args.num_workers,
                               lr_mult=args.lr_mult, data_frac=args.data_frac,
-                              dwell=args.dwell, bored_after=args.bored_after)
+                              dwell=args.dwell, bored_after=args.bored_after,
+                              sam_rho=args.sam_rho)
                 _append(os.path.join(args.results_dir, "finals.csv"),
                         ["dataset", "optimizer", "seed", "final_acc",
                          "best_acc", "total_sec", "peak_mem_mb"],

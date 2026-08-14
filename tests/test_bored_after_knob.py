@@ -64,3 +64,32 @@ def test_other_variants_unaffected_by_the_flag():
                             bored_after=7)
     assert opt.state_manager.bored is False
     assert opt.state_manager.bored_after == 200
+
+
+# --- SAM rho: тот же аудит «ручка не должна быть мёртвой» -------------------
+
+def test_sam_rho_default_and_flag():
+    """rho — единственный критичный гиперпараметр SAM. Был зашит 0.05."""
+    a, _ = make_optimizer("sam", _model(), total_steps=100)
+    b, _ = make_optimizer("sam", _model(), total_steps=100, sam_rho=0.2)
+    assert a.param_groups[0]["rho"] == 0.05
+    assert b.param_groups[0]["rho"] == 0.2, "кноб мёртвый: rho не доехал"
+
+
+def test_sam_rho_changes_the_ascent_step():
+    """Не только доезжает, но и МЕНЯЕТ величину подъёма на гребень.
+
+    Иначе свип rho был бы бессмысленным, а соперник — ненастраиваемым.
+    """
+    climbs = []
+    for rho in (0.05, 0.5):
+        torch.manual_seed(0)
+        m = nn.Linear(4, 3)
+        opt, _ = make_optimizer("sam", m, total_steps=100, sam_rho=rho)
+        x = torch.randn(8, 4)
+        y = torch.randint(0, 3, (8,))
+        before = m.weight.detach().clone()
+        torch.nn.functional.cross_entropy(m(x), y).backward()
+        opt.first_step(zero_grad=True)
+        climbs.append((m.weight.detach() - before).norm().item())
+    assert climbs[1] > climbs[0] * 5, f"rho не влияет на подъём: {climbs}"
