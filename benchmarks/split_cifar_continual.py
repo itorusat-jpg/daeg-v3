@@ -442,14 +442,24 @@ def _accuracy(model, loader, device) -> float:
 
 
 def _accuracy_masked(model, loader, classes, device) -> float:
-    """Task-IL accuracy: the task id is known at test time, so restrict the
-    argmax to that task's own class group.
+    """Task-IL accuracy: the task id is GIVEN at test time, so the argmax is
+    restricted to that task's own class group.
 
-    Class-IL `_accuracy` (argmax over all 100 logits) is blinded by single-head
-    bias -- after all tasks, the last task's head dominates and old tasks score
-    ~0 regardless of how well their features were retained. Masking to the
-    task's classes removes that bias, so this is the HONEST retention metric
-    (what replay / synaptic actually affect)."""
+    ВАЖНО ПРО РАМКУ (исправлено 2026-08-14). Прежний докстринг называл эту
+    метрику "the HONEST retention metric", а Class-IL -- "ослеплённым".
+    Это перевёрнуто, и именно отсюда выросло наше уязвимое клеймо.
+
+    Как на самом деле принято в области:
+      * Class-IL (`_accuracy`, argmax по ВСЕМ классам, id задачи неизвестен)
+        -- ЖЁСТКИЙ и основной режим. Его просят рецензенты и покупатели,
+        по нему сравниваются DER++/ER-ACE/iCaRL.
+      * Task-IL (эта функция) -- ОБЛЕГЧЁННЫЙ режим: подсказка "какая это
+        задача" делает половину работы. Заявлять его как "continual
+        learning" без указания режима -- значит вводить в заблуждение.
+
+    Обе метрики считаются в одном прогоне и публикуются ВМЕСТЕ, всегда с
+    названием режима. Task-IL полезен как диагностика (сохранились ли
+    признаки внутри задачи), но headline-цифра -- Class-IL."""
     model.eval()
     cls = torch.tensor(classes, device=device)
     correct = total = 0
@@ -689,6 +699,41 @@ def _csv_suffix(dataset: str) -> str:
     return "" if dataset == "cifar10" else f"_{dataset}"
 
 
+def _config_tag(variant, args) -> str:
+    """Имя варианта + НЕдефолтные гиперпараметры.
+
+    Зачем: возобновление помнит прогон по ключу (датасет, вариант, сид) и
+    НЕ знает про гиперпараметры. Без тега свип в ту же папку молча
+    ПРОПУСКАЛСЯ бы, и старые числа выдавались бы за новые -- то есть весь
+    аргумент "мы честно настроили соперника" рушился бы незаметно.
+    Дефолты тега не получают, поэтому уже собранные CSV остаются валидными.
+    """
+    bits = []
+    # ОСЬ ЭКСПЕРИМЕНТА: без этого прогон resnet18 в ту же папку был бы
+    # пропущен как "уже сделано" (ключ знал только датасет/вариант/сид), и
+    # мы бы приняли числа с игрушечной сетки за числа реального бэкбона.
+    if getattr(args, "model", "tinycnn") != "tinycnn":
+        bits.append(args.model)
+    if getattr(args, "epochs_per_task", 5) != 5:
+        bits.append(f"ep{args.epochs_per_task}")
+    if variant in ("derpp", "er_ace"):
+        if args.der_buffer != 500:
+            bits.append(f"buf{args.der_buffer}")
+    if variant == "derpp":
+        if args.der_alpha != 0.5:
+            bits.append(f"a{args.der_alpha:g}")
+        if args.der_beta != 0.5:
+            bits.append(f"b{args.der_beta:g}")
+    if variant in ("daeg_fisher", "arbiter", "arbiter_pw", "breath", "omnis"):
+        if args.ewc_lambda != 1.0:
+            bits.append(f"lam{args.ewc_lambda:g}")
+    if args.dwell is not None:
+        bits.append(f"dw{args.dwell}")
+    if args.no_task_signal:
+        bits.append("nosig")
+    return variant + ("_" + "_".join(bits) if bits else "")
+
+
 def _already_done(results_dir, dataset, variant, seed) -> bool:
     path = os.path.join(
         results_dir, f"continual_summary{_csv_suffix(dataset)}.csv")
@@ -776,11 +821,11 @@ def main():
 
     for variant in args.variants:
         for seed in args.seeds:
-            if _already_done(args.results_dir, args.dataset, variant, seed):
-                print(f"skip (done): {args.dataset}/{variant}/s{seed}",
-                      flush=True)
+            tag = _config_tag(variant, args)
+            if _already_done(args.results_dir, args.dataset, tag, seed):
+                print(f"skip (done): {args.dataset}/{tag}/s{seed}", flush=True)
                 continue
-            print(f"run: {args.dataset}/{args.model}/{variant}/s{seed}",
+            print(f"run: {args.dataset}/{args.model}/{tag}/s{seed}",
                   flush=True)
             t0 = time.time()
             r = run_one(variant, seed, args.epochs_per_task, args.batch,
@@ -797,7 +842,7 @@ def main():
                 _append(detail_csv,
                         ["dataset", "variant", "seed", "task", "acc_after",
                          "acc_final", "acc_after_ti", "acc_final_ti"],
-                        [args.dataset, variant, seed, i,
+                        [args.dataset, tag, seed, i,
                          f"{r['acc_after'][i]:.5f}", f"{r['acc_final'][i]:.5f}",
                          f"{r['acc_after_ti'][i]:.5f}",
                          f"{r['acc_final_ti'][i]:.5f}"])
@@ -805,7 +850,7 @@ def main():
                     ["dataset", "variant", "seed", "forgetting",
                      "mean_final_acc", "forgetting_ti", "mean_final_acc_ti",
                      "total_sec"],
-                    [args.dataset, variant, seed, f"{r['forgetting']:.5f}",
+                    [args.dataset, tag, seed, f"{r['forgetting']:.5f}",
                      f"{r['mean_final_acc']:.5f}", f"{r['forgetting_ti']:.5f}",
                      f"{r['mean_final_acc_ti']:.5f}", f"{time.time() - t0:.0f}"])
             print(f"  -> [class-IL] forget={r['forgetting']:+.4f} "
