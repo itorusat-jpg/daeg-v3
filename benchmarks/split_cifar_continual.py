@@ -66,6 +66,7 @@ from daeg.synaptic import SynapticConsolidator  # noqa: E402
 from daeg.replay import ReplayBuffer, sleep_consolidate  # noqa: E402
 from daeg.modulated import DAEGModulated  # noqa: E402
 from baselines import Lion, Muon  # noqa: E402  (shared modern baselines)
+from continual_baselines import make_continual_baseline  # noqa: E402
 
 # Alchemy stage -> lr scaling (from the corpus doc "Интеграции систем",
 # Алхимия x DAEG, table 4.7: Нигредо lr_max=0.1, Цитринитас lr_mid=0.01,
@@ -148,6 +149,11 @@ def _goldbal_wrap(continuum):
 
 def make_variant(name: str, model: nn.Module):
     if name == "adam":
+        return torch.optim.Adam(model.parameters(), lr=1e-3)
+    if name in ("derpp", "er_ace"):
+        # Современные соперники по continual learning. Метод живёт в ФУНКЦИИ
+        # ПОТЕРЬ (см. benchmarks/continual_baselines.py), а оптимизатор у них
+        # стандартный Adam -- как в оригинальных работах.
         return torch.optim.Adam(model.parameters(), lr=1e-3)
     if name == "adamw":
         return torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-2)
@@ -460,7 +466,8 @@ def _accuracy_masked(model, loader, classes, device) -> float:
 def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
             dataset="cifar10", num_workers=0, model_kind="tinycnn",
             replay_capacity=64, replay_batches=8, dwell=None,
-            task_signal=True, ewc_lambda=1.0):
+            task_signal=True, ewc_lambda=1.0,
+            der_buffer=500, der_alpha=0.5, der_beta=0.5, der_sample_batch=32):
     torch.manual_seed(seed)
     np.random.seed(seed)
     # determinism: pin cudnn so seed-variance reflects the optimizer, not the
@@ -517,6 +524,14 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                   if _replay else None)
     # v4 telemetry: watch which states actually live across task switches --
     # LAZY (pride's shadow) and the curiosity<->surprise spiral live here.
+    # Соперники DER++/ER-ACE: стратегия в функции потерь + свой буфер.
+    cl_strategy = make_continual_baseline(
+        variant, n_cls, der_buffer, der_alpha, der_beta, der_sample_batch, seed)
+    if cl_strategy is not None:
+        print(f"  {variant}/s{seed}: buffer={der_buffer}"
+              + (f" alpha={der_alpha} beta={der_beta}" if variant == "derpp" else ""),
+              flush=True)
+
     stage_counter = Counter() if hasattr(opt, "current_state") else None
 
     acc_after = []
@@ -557,7 +572,12 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
             for x, y in dl:
                 x, y = x.to(device), y.to(device)
                 opt.zero_grad()
-                loss = criterion(model(x), y)
+                _logits_cl = None
+                if cl_strategy is not None:
+                    loss, _logits_cl = cl_strategy.compute_loss(
+                        model, x, y, criterion)
+                else:
+                    loss = criterion(model(x), y)
                 loss.backward()
                 if fisher is not None and fisher.has_snapshot:
                     if variant == "arbiter":
@@ -594,6 +614,9 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                                 p.add_(c.pull(p))
                 if replay_buf is not None:
                     replay_buf.add_batch(x, y)   # bank current task for sleep
+                if cl_strategy is not None:
+                    # логиты ДО обновления -- это и есть "тёмный опыт" DER++
+                    cl_strategy.observe(x, y, _logits_cl.detach())
                 if stage_counter is not None:
                     stage_counter[opt.current_state] += 1
         if fisher is not None:
@@ -720,6 +743,16 @@ def main():
                     help="skip notify_new_task() at task boundaries -- the "
                          "oracle test: does retention survive when nobody "
                          "tells the optimizer a new task started?")
+    ap.add_argument("--der-buffer", type=int, default=500,
+                    help="размер буфера памяти для derpp/er_ace. ЧЕСТНОСТЬ: "
+                         "у них буфер есть, у нашего synaptic -- НЕТ. Свипать "
+                         "как свипали lambda у EWC (200/500/2000)")
+    ap.add_argument("--der-alpha", type=float, default=0.5,
+                    help="DER++: вес MSE по сохранённым логитам")
+    ap.add_argument("--der-beta", type=float, default=0.5,
+                    help="DER++: вес CE по сохранённым меткам")
+    ap.add_argument("--der-sample-batch", type=int, default=32,
+                    help="сколько примеров тянуть из буфера за шаг")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
 
@@ -756,7 +789,10 @@ def main():
                         model_kind=args.model, replay_capacity=args.replay_capacity,
                         replay_batches=args.replay_batches, dwell=args.dwell,
                         task_signal=not args.no_task_signal,
-                        ewc_lambda=args.ewc_lambda)
+                        ewc_lambda=args.ewc_lambda,
+                        der_buffer=args.der_buffer, der_alpha=args.der_alpha,
+                        der_beta=args.der_beta,
+                        der_sample_batch=args.der_sample_batch)
             for i in range(len(TASKS)):
                 _append(detail_csv,
                         ["dataset", "variant", "seed", "task", "acc_after",
