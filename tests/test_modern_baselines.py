@@ -6,6 +6,7 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "benchmarks"))
 
+import pytest
 import torch
 import torch.nn as nn
 
@@ -87,3 +88,60 @@ def test_daeg_wraps_real_muon_and_trains():
         opt.step()
     assert crit(model(x), y).item() < l0 * 0.85
     assert hasattr(opt, "current_state")
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# SAM (Foret et al., ICLR 2021) — соперник по обобщению.
+# Двухфазный шаг легко сломать незаметно, поэтому проверяем механику.
+# ─────────────────────────────────────────────────────────────────────────
+def test_sam_step_refuses_single_phase_use():
+    """Молчаливое неверное использование хуже падения: SAM обязан ругаться."""
+    from baselines import SAM
+    m = torch.nn.Linear(3, 2)
+    opt = SAM(m.parameters(), lr=0.1)
+    with pytest.raises(RuntimeError):
+        opt.step()
+
+
+def test_sam_first_step_perturbs_and_second_step_restores():
+    """first_step поднимает на гребень, second_step обязан снять возмущение.
+
+    При momentum=0 итог должен быть РОВНО w0 - lr * grad(в возмущённой точке).
+    Если e_w не снять — веса уползут, и «SAM» станет другим алгоритмом.
+    """
+    from baselines import SAM
+    torch.manual_seed(0)
+    m = torch.nn.Linear(3, 2, bias=False)
+    w0 = m.weight.detach().clone()
+    opt = SAM(m.parameters(), lr=0.1, momentum=0.0, rho=0.05)
+
+    x, y = torch.randn(8, 3), torch.randint(0, 2, (8,))
+    torch.nn.functional.cross_entropy(m(x), y).backward()
+    opt.first_step(zero_grad=True)
+    w_perturbed = m.weight.detach().clone()
+    assert not torch.allclose(w_perturbed, w0), "first_step не возмутил веса"
+
+    torch.nn.functional.cross_entropy(m(x), y).backward()
+    g2 = m.weight.grad.detach().clone()
+    opt.second_step(zero_grad=True)
+
+    expected = w0 - 0.1 * g2
+    assert torch.allclose(m.weight.detach(), expected, atol=1e-6), \
+        "second_step не снял возмущение — это уже не SAM"
+
+
+def test_sam_rho_is_not_a_dead_knob():
+    """rho обязан менять результат, иначе мы меряем обычный SGD под именем SAM."""
+    from baselines import SAM
+    outs = []
+    for rho in (0.0, 0.5):
+        torch.manual_seed(0)
+        m = torch.nn.Linear(3, 2, bias=False)
+        opt = SAM(m.parameters(), lr=0.1, momentum=0.0, rho=rho)
+        x, y = torch.randn(8, 3), torch.randint(0, 2, (8,))
+        torch.nn.functional.cross_entropy(m(x), y).backward()
+        opt.first_step(zero_grad=True)
+        torch.nn.functional.cross_entropy(m(x), y).backward()
+        opt.second_step(zero_grad=True)
+        outs.append(m.weight.detach().clone())
+    assert not torch.allclose(outs[0], outs[1]), "rho — мёртвый кноб!"

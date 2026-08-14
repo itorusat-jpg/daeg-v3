@@ -202,7 +202,7 @@ def load_dataset(name: str, data_dir: str, smoke: bool, model: str = "smallcnn")
 
 # Modern baselines (Lion, Muon, Newton-Schulz) live in benchmarks/baselines.py
 # so the continual bench imports them from there too (not from this script).
-from baselines import (Lion, Muon, muon_param_groups,  # noqa: F401,E402
+from baselines import (Lion, Muon, SAM, muon_param_groups,  # noqa: F401,E402
                        _zeropower_via_newtonschulz5)
 
 
@@ -243,6 +243,16 @@ def make_optimizer(name: str, model: nn.Module, total_steps: int, lr_mult=1.0):
     m = lr_mult
     if name == "adam":
         return torch.optim.Adam(params, lr=1e-3 * m), None
+    if name == "sgd":
+        # База, которую спрашивают всегда: «а сколько даёт простой SGD?».
+        # lr=0.1 + momentum 0.9 -- каноническая связка для CIFAR/ResNet.
+        return torch.optim.SGD(params, lr=0.1 * m, momentum=0.9), None
+    if name == "sam":
+        # Соперник по ОБОБЩЕНИЮ (плоские минимумы). Честная оговорка:
+        # стоит ~2x времени (два прохода на шаг) -- это учитывается в
+        # колонке sec и должно называться вслух при сравнении.
+        return SAM(params, base_optimizer=torch.optim.SGD, rho=0.05,
+                   lr=0.1 * m, momentum=0.9), None
     if name == "neuroplastic":
         # v4 optional addition: Adam + full neuroplastic gradient shaping
         # (self-inhibition + surround-suppression + top-down + plasticity).
@@ -540,7 +550,13 @@ def run_one(dataset, optimizer_name, seed, epochs, batch, data_dir,
                                                          loss.item())):
                     if g is not None:
                         p.grad = g
-            opt.step()
+            if isinstance(opt, SAM):
+                # SAM: подъём на гребень -> ВТОРОЙ forward/backward -> шаг вниз.
+                opt.first_step(zero_grad=True)
+                criterion(model(x), y).backward()
+                opt.second_step(zero_grad=True)
+            else:
+                opt.step()
             if sched is not None:
                 sched.step()
             if stage_counter is not None:

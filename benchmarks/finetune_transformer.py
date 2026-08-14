@@ -39,6 +39,9 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from baselines import Lion, Muon, muon_param_groups  # noqa: E402
+
 
 N_CLASSES = 4
 
@@ -91,6 +94,25 @@ def make_optimizer(name: str, model: nn.Module):
     if name == "daeg_hybrid":
         from daeg import AdamWithDAEGModulation
         return AdamWithDAEGModulation(params, lr=2e-5, use_meta_tuner=False)
+    # ── соперники и наши варианты на NLP-профиле ───────────────────────
+    # Честная оговорка: 2e-5 -- каноническая ставка для fine-tune BERT под
+    # Adam-семейство. У Lion родная ставка примерно в 10x меньше Adam, у
+    # Muon своя; берём их СОБСТВЕННЫЕ пропорции, а не чужую 2e-5, иначе
+    # соперник недокормлен и сравнение нечестно.
+    if name == "lion":
+        return Lion(params, lr=2e-6, weight_decay=1e-2)
+    if name == "muon_canon":
+        return Muon(muon_param_groups(model), muon_lr=2e-4, adam_lr=2e-5)
+    if name == "daeg_pure":
+        # PURE -- модулятор градиента поверх SGD, не drop-in оптимизатор:
+        # ему нужны logits/loss в step(). На fine-tune это отдельная
+        # обвязка, поэтому пока честно не поддерживаем здесь.
+        raise ValueError(
+            "daeg_pure на fine-tune требует прокидывания logits в step(); "
+            "не поддержан в этом скрипте -- см. full_benchmark.py")
+    # daeg_restart здесь СОЗНАТЕЛЬНО не поддержан: рестарт нужно проводить
+    # через планировщик в цикле обучения, а его в этом скрипте нет. Добавить
+    # имя без проводки = мёртвый кноб (ровно то, что мы ловим у других).
     raise ValueError(f"unknown optimizer {name!r}")
 
 

@@ -152,3 +152,66 @@ class Muon(torch.optim.Optimizer):
                         p.mul_(1 - group["adam_lr"] * wd)
                     p.addcdiv_(ea / bc1, denom, value=-group["adam_lr"])
         return loss
+
+
+class SAM(torch.optim.Optimizer):
+    """Sharpness-Aware Minimization (Foret et al., ICLR 2021).
+
+    Ищет ПЛОСКИЙ минимум: сначала шаг «в гору» внутри шара радиуса rho
+    (туда, где на локальном участке хуже всего), потом обычный шаг вниз
+    ИЗ ЭТОЙ точки. Отсюда честная цена: ДВА forward/backward на шаг,
+    то есть примерно 2x времени. Указывать это обязательно — иначе
+    сравнение по wall-time будет нечестным в нашу пользу.
+
+    Использование требует двухфазного цикла:
+        loss.backward(); opt.first_step(zero_grad=True)
+        criterion(model(x), y).backward(); opt.second_step(zero_grad=True)
+    """
+
+    def __init__(self, params, base_optimizer=torch.optim.SGD, rho=0.05,
+                 **kwargs):
+        if rho < 0.0:
+            raise ValueError(f"Invalid rho: {rho}")
+        defaults = dict(rho=rho, **kwargs)
+        super().__init__(params, defaults)
+        self.base_optimizer = base_optimizer(self.param_groups, **kwargs)
+        self.param_groups = self.base_optimizer.param_groups
+        self.defaults.update(self.base_optimizer.defaults)
+
+    def _grad_norm(self):
+        dev = self.param_groups[0]["params"][0].device
+        return torch.norm(torch.stack([
+            p.grad.norm(p=2).to(dev)
+            for group in self.param_groups for p in group["params"]
+            if p.grad is not None]), p=2)
+
+    @torch.no_grad()
+    def first_step(self, zero_grad=False):
+        grad_norm = self._grad_norm()
+        for group in self.param_groups:
+            scale = group.get("rho", 0.05) / (grad_norm + 1e-12)
+            for p in group["params"]:
+                if p.grad is None:
+                    continue
+                e_w = p.grad * scale.to(p)
+                p.add_(e_w)                     # поднялись на гребень
+                self.state[p]["e_w"] = e_w
+        if zero_grad:
+            self.zero_grad()
+
+    @torch.no_grad()
+    def second_step(self, zero_grad=False):
+        for group in self.param_groups:
+            for p in group["params"]:
+                e_w = self.state[p].get("e_w") if p in self.state else None
+                if e_w is not None:
+                    p.sub_(e_w)                 # вернулись обратно
+        self.base_optimizer.step()              # и сделали настоящий шаг
+        if zero_grad:
+            self.zero_grad()
+
+    @torch.no_grad()
+    def step(self, closure=None):
+        raise RuntimeError(
+            "SAM требует двухфазного цикла: first_step() затем second_step(). "
+            "Смотри run_one в benchmarks/full_benchmark.py")
