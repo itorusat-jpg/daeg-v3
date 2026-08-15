@@ -65,6 +65,49 @@ RES  = f"{BASE}/2026-08-14_живость-конвейера_пилот-2-сид
 ключе что-то забыли, папки физически не дадут смешать несравнимое.
 Внутри одной папки возобновление работает как задумано.
 
+## 0б. ДАННЫЕ — СКАЧАТЬ ОДИН РАЗ НА DRIVE (делается однократно)
+
+**Откуда данные берутся на самом деле.** Порядок в коде: локальная копия
+-> HuggingFace -> скачивание torchvision. На чистой сессии Colab локальной
+копии нет, поэтому HuggingFace срабатывает ПЕРВЫМ — он у нас де-факто
+основной канал, хотя писался как запасной.
+
+**Почему это не оптимально.** `_HFCifarSplit.__getitem__` раскодирует
+картинку из Arrow на КАЖДОЕ обращение. torchvision грузит набор в память
+одним массивом, и обращение — просто индексация. При 10 задачах x 5 эпох
+x 6 вариантов x 5 сидов разница накапливается в разы.
+
+**Лечение — скачать torchvision-копию на Drive один раз:**
+```python
+DATA = "/content/drive/MyDrive/DAEG_ДАННЫЕ"
+import torchvision, os
+os.makedirs(DATA, exist_ok=True)
+torchvision.datasets.CIFAR100(DATA, train=True,  download=True)
+torchvision.datasets.CIFAR100(DATA, train=False, download=True)
+print("данные на Drive, дальше срабатывает быстрая ветка download=False")
+```
+Дальше во ВСЕХ прогонах добавлять `--data-dir "$DATA"`. Тогда HuggingFace
+не трогается вообще, и повторное скачивание в новых сессиях не нужно.
+
+Нюанс: Drive медленный на множестве мелких файлов, но CIFAR у torchvision —
+несколько крупных архивов, читаются один раз в оперативку. Шаблон подходит.
+
+**Скорость: `--num-workers 2`.** Сейчас по умолчанию 0 — загрузка данных
+стоит в очереди с вычислением на GPU вместо параллельной работы.
+
+> ⚠️ **ВАЖНО, и это не про скорость.** В `split_cifar_continual.py`
+> (наш Блок A) аугментаций НЕТ — только ToTensor и нормализация, поэтому
+> воркеры безопасны и детерминизм не страдает.
+> А в `full_benchmark.py` есть `RandomCrop` и `RandomHorizontalFlip`:
+> каждый воркер получает свой поток случайности, и СМЕНА ЧИСЛА ВОРКЕРОВ
+> МЕНЯЕТ ПОСЛЕДОВАТЕЛЬНОСТЬ АУГМЕНТАЦИЙ. Прогон при 0 и при 4 воркерах —
+> разные условия, между собой не сравнимы. Внутри одного сравнения число
+> воркеров обязано быть ОДИНАКОВЫМ, иначе получим ложную разницу между
+> оптимизаторами. Это тот же класс дефекта, что мёртвая ручка: параметр
+> молча меняет результат, не входя в ключ конфигурации.
+
+---
+
 ## 1. ПРЕДПОЛЁТНЫЙ SMOKE — обязателен, 0 поинтов
 
 У CLI НЕТ ограничения на имена вариантов: опечатка или рассинхрон пакета
@@ -80,64 +123,44 @@ RES  = f"{BASE}/2026-08-14_живость-конвейера_пилот-2-сид
 
 ---
 
-## 2. A1 — ГЛАВНЫЙ ПРОГОН (5 сидов, tinycnn)
+## 2. ГЛАВНЫЙ ПРОГОН — 5 сидов, tinycnn
 
 ```bash
-!python benchmarks/split_cifar_continual.py \
-  --dataset cifar100 --model tinycnn \
-  --variants adam hybrid_synaptic daeg_fisher synaptic_replay derpp er_ace \
-  --seeds 0 1 2 3 4 \
-  --epochs-per-task 5 \
-  --ewc-lambda 100 \
-  --der-buffer 500 \
-  --results-dir $RES
+!python benchmarks/split_cifar_continual.py   --dataset cifar100 --model tinycnn   --variants adam hybrid_synaptic daeg_fisher synaptic_replay derpp er_ace   --seeds 0 1 2 3 4 --epochs-per-task 5   --data-dir "$DATA" --num-workers 2   --ewc-lambda 100 --der-buffer 500   --results-dir "$BASE/2026-08-14_забывание-против-DERPP-ERACE_5-сидов"
 ```
 - `--ewc-lambda 100` — лучшее значение из нашего честного свипа 1..1000.
-- `--der-buffer 500` — среднее стандартное; свип ниже.
-- Скрипт РЕЗЮМИРУЕТСЯ: уже посчитанные (variant, seed) пропускаются.
-  Сессия оборвалась — просто запусти ячейку снова.
+- `--der-buffer 500` — среднее стандартное; свип ниже ОБЯЗАТЕЛЕН.
+- Скрипт возобновляем: посчитанные (вариант, сид) пропускаются. Оборвалась
+  сессия — просто перезапусти ячейку.
 
-## 3. A1b — ЧЕСТНЫЙ СВИП БУФЕРА СОПЕРНИКОВ (обязателен!)
+## 3. ЧЕСТНОСТЬ СОПЕРНИКА — свип буфера (обязателен!)
 
 Мы свипали lambda у EWC. Не свипнуть буфер у DER++/ER-ACE = выставить
-недокормленного соперника. Тогда любая наша победа ничего не стоит.
+недокормленного соперника, и тогда любая наша победа ничего не стоит.
 
 ```bash
 for B in 200 2000; do
-  !python benchmarks/split_cifar_continual.py \
-    --dataset cifar100 --model tinycnn --variants derpp er_ace \
-    --seeds 0 1 2 --epochs-per-task 5 --der-buffer $B \
-    --results-dir $RES/buf$B
+  !python benchmarks/split_cifar_continual.py     --dataset cifar100 --model tinycnn --variants derpp er_ace     --seeds 0 1 2 --epochs-per-task 5     --data-dir "$DATA" --num-workers 2 --der-buffer $B     --results-dir "$BASE/2026-08-14_честность-соперника_свип-буфера-$B"
 done
 ```
-Плюс, если останутся поинты, alpha/beta у DER++ (0.1/0.5 и 0.5/1.0).
 **В отчёт идёт ЛУЧШИЙ результат соперника, а не первый попавшийся.**
 
-## 4. A2 — РЕАЛЬНЫЙ БЭКБОН (ResNet-18, 3 сида)
+## 4. БЕЗ ПОДСКАЗКИ О ЗАДАЧЕ (oracle-free, 5 сидов)
+
+Реальный поток не сообщает границы задач. Если клейм требует подсказки —
+это не продуктовый клейм.
 
 ```bash
-!python benchmarks/split_cifar_continual.py \
-  --dataset cifar100 --model resnet18 \
-  --variants adam hybrid_synaptic derpp er_ace \
-  --seeds 0 1 2 --epochs-per-task 5 \
-  --der-buffer 500 --results-dir "$BASE/2026-08-14_масштаб-на-ResNet18_реальный-бэкбон"
+!python benchmarks/split_cifar_continual.py   --dataset cifar100 --model tinycnn   --variants hybrid_synaptic --seeds 0 1 2 3 4   --epochs-per-task 5 --no-task-signal   --data-dir "$DATA" --num-workers 2   --results-dir "$BASE/2026-08-14_без-подсказки-о-задаче_oracle-free"
 ```
-Тяжелее tinycnn в разы — запускать ПОСЛЕ A1, глядя на оставшийся бюджет.
 
-## 5. A3 — ORACLE-FREE (5 сидов)
+## 5. РЕАЛЬНЫЙ БЭКБОН — ResNet-18 (3 сида, тяжёлый)
 
-Проверка, что удержание не держится на подсказке о границе задачи.
-Реальный поток границ не сообщает; если наше клеймо без них рушится —
-это не продуктовое клеймо.
+Только если шаги 2-3 дали приемлемый результат и бюджет позволяет.
 
 ```bash
-!python benchmarks/split_cifar_continual.py \
-  --dataset cifar100 --model tinycnn \
-  --variants hybrid_synaptic --seeds 0 1 2 3 4 \
-  --epochs-per-task 5 --no-task-signal   --results-dir "$BASE/2026-08-14_без-подсказки-о-задаче_oracle-free"
+!python benchmarks/split_cifar_continual.py   --dataset cifar100 --model resnet18   --variants adam hybrid_synaptic derpp er_ace   --seeds 0 1 2 --epochs-per-task 5   --data-dir "$DATA" --num-workers 2 --der-buffer 500   --results-dir "$BASE/2026-08-14_масштаб-на-ResNet18_реальный-бэкбон"
 ```
-
----
 
 ## 6. Разбор результатов
 
