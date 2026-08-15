@@ -148,7 +148,9 @@ def _goldbal_wrap(continuum):
 
 
 def make_variant(name: str, model: nn.Module):
-    if name == "adam":
+    if name in ("adam", "derpp", "er_ace", "si", "mas"):
+        # соперники живут в ФУНКЦИИ ПОТЕРЬ, а не в оптимизаторе:
+        # им нужен обычный Adam, разница создаётся стратегией
         return torch.optim.Adam(model.parameters(), lr=1e-3)
     if name in ("derpp", "er_ace"):
         # Современные соперники по continual learning. Метод живёт в ФУНКЦИИ
@@ -477,7 +479,8 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
             dataset="cifar10", num_workers=0, model_kind="tinycnn",
             replay_capacity=64, replay_batches=8, dwell=None,
             task_signal=True, ewc_lambda=1.0,
-            der_buffer=500, der_alpha=0.5, der_beta=0.5, der_sample_batch=32):
+            der_buffer=500, der_alpha=0.5, der_beta=0.5, der_sample_batch=32,
+            reg_lambda=1.0):
     torch.manual_seed(seed)
     np.random.seed(seed)
     # determinism: pin cudnn so seed-variance reflects the optimizer, not the
@@ -536,11 +539,15 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     # LAZY (pride's shadow) and the curiosity<->surprise spiral live here.
     # Соперники DER++/ER-ACE: стратегия в функции потерь + свой буфер.
     cl_strategy = make_continual_baseline(
-        variant, n_cls, der_buffer, der_alpha, der_beta, der_sample_batch, seed)
+        variant, n_cls, der_buffer, der_alpha, der_beta, der_sample_batch, seed,
+        reg_lambda)
     if cl_strategy is not None:
-        print(f"  {variant}/s{seed}: buffer={der_buffer}"
-              + (f" alpha={der_alpha} beta={der_beta}" if variant == "derpp" else ""),
-              flush=True)
+        if variant in ("si", "mas"):
+            print(f"  {variant}/s{seed}: БЕЗ буфера, lambda={reg_lambda}", flush=True)
+        else:
+            print(f"  {variant}/s{seed}: buffer={der_buffer}"
+                  + (f" alpha={der_alpha} beta={der_beta}" if variant == "derpp" else ""),
+                  flush=True)
 
     stage_counter = Counter() if hasattr(opt, "current_state") else None
 
@@ -577,6 +584,8 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
         _sm = getattr(opt, "state_manager", None)
         if task_signal and _sm is not None and hasattr(_sm, "notify_new_task"):
             _sm.notify_new_task()
+        if cl_strategy is not None:
+            cl_strategy.on_task_start(model)   # SI: точка отсчёта пути
         model.train()
         for _ in range(epochs_per_task):
             for x, y in dl:
@@ -614,6 +623,9 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                     opt.step(x_current=x)
                 else:
                     opt.step()
+                if cl_strategy is not None:
+                    # SI копит путевой интеграл: ПОСЛЕ шага, до zero_grad
+                    cl_strategy.on_step(model)
                 if sched is not None:
                     sched.step()
                 if synaptic is not None:
@@ -629,6 +641,8 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                     cl_strategy.observe(x, y, _logits_cl.detach())
                 if stage_counter is not None:
                     stage_counter[opt.current_state] += 1
+        if cl_strategy is not None:
+            cl_strategy.on_task_end(model, dl, device)   # SI/MAS: важность+якорь
         if fisher is not None:
             _fisher_task_end(fisher, model, dl, criterion, device)
         acc = _accuracy(model, test_loaders[t_idx], device)
@@ -724,6 +738,9 @@ def _config_tag(variant, args) -> str:
             bits.append(f"a{args.der_alpha:g}")
         if args.der_beta != 0.5:
             bits.append(f"b{args.der_beta:g}")
+    if variant in ("si", "mas"):
+        if getattr(args, "reg_lambda", 1.0) != 1.0:
+            bits.append(f"lam{args.reg_lambda:g}")
     if variant in ("daeg_fisher", "arbiter", "arbiter_pw", "breath", "omnis"):
         if args.ewc_lambda != 1.0:
             bits.append(f"lam{args.ewc_lambda:g}")
@@ -788,6 +805,10 @@ def main():
                     help="skip notify_new_task() at task boundaries -- the "
                          "oracle test: does retention survive when nobody "
                          "tells the optimizer a new task started?")
+    ap.add_argument("--reg-lambda", type=float, default=1.0,
+                    help="сила штрафа у БЕЗБУФЕРНЫХ соперников SI и MAS. "
+                         "Свипать так же честно, как lambda у EWC: "
+                         "ненастроенный соперник обесценивает нашу победу.")
     ap.add_argument("--der-buffer", type=int, default=500,
                     help="размер буфера памяти для derpp/er_ace. ЧЕСТНОСТЬ: "
                          "у них буфер есть, у нашего synaptic -- НЕТ. Свипать "
@@ -837,7 +858,8 @@ def main():
                         ewc_lambda=args.ewc_lambda,
                         der_buffer=args.der_buffer, der_alpha=args.der_alpha,
                         der_beta=args.der_beta,
-                        der_sample_batch=args.der_sample_batch)
+                        der_sample_batch=args.der_sample_batch,
+                        reg_lambda=args.reg_lambda)
             for i in range(len(TASKS)):
                 _append(detail_csv,
                         ["dataset", "variant", "seed", "task", "acc_after",

@@ -83,7 +83,27 @@ class ReservoirBuffer:
         return bx, by, bz
 
 
-class DERPP:
+class _StrategyHooks:
+    """Единый контракт хуков для ВСЕХ стратегий.
+
+    Заведён 2026-08-14 после того, как smoke поймал AttributeError: хуки
+    on_task_start/on_step/on_task_end добавили только SI и MAS, а цикл
+    вызывает их для любой стратегии. Юнит-тесты этого не поймали — они
+    проверяли SI/MAS в изоляции, а не единство интерфейса.
+    Пустые реализации здесь = буферные методы просто ничего не делают.
+    """
+
+    def on_task_start(self, model):
+        pass
+
+    def on_step(self, model):
+        pass
+
+    def on_task_end(self, model, loader, device):
+        pass
+
+
+class DERPP(_StrategyHooks):
     """Dark Experience Replay++ (Buzzega et al., NeurIPS 2020).
 
     L = CE(f(x), y)                      # текущая задача
@@ -117,7 +137,7 @@ class DERPP:
         self.buf.add(x, y, logits)
 
 
-class ERACE:
+class ERACE(_StrategyHooks):
     """ER-ACE — Asymmetric Cross-Entropy (Caccia et al., ICLR 2022).
 
     Ключ метода: для ВХОДЯЩИХ примеров логиты маскируются до
@@ -157,10 +177,149 @@ class ERACE:
 
 def make_continual_baseline(name: str, n_cls: int, capacity: int,
                             alpha: float, beta: float, sample_batch: int,
-                            seed: int):
-    """Фабрика. Возвращает None, если имя не из этого набора."""
+                            seed: int, reg_lambda: float = 1.0):
+    """Фабрика. Возвращает None, если имя не из этого набора.
+
+    С буфером (сравнение "догоняем ли методы с памятью"): derpp, er_ace.
+    БЕЗ буфера (сравнение "лучшие ли мы в своём классе"): si, mas.
+    """
     if name == "derpp":
         return DERPP(n_cls, capacity, alpha, beta, sample_batch, seed)
     if name == "er_ace":
         return ERACE(n_cls, capacity, sample_batch, seed)
+    if name == "si":
+        return SI(reg_lambda)
+    if name == "mas":
+        return MAS(reg_lambda)
     return None
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# СОПЕРНИКИ НАШЕГО КЛАССА: регуляризация БЕЗ буфера памяти
+# ═══════════════════════════════════════════════════════════════════════
+# Почему это важнее DER++/ER-ACE для нашей заявки: у тех есть БУФЕР, у нас
+# его нет. Сравнение с ними отвечает на вопрос "догоняем ли мы методы с
+# памятью". А SI и MAS — безбуферные, как и наш synaptic. Только они
+# отвечают на вопрос "лучший ли мы в СВОЁМ классе".
+#
+# Отдельно честно: наш synaptic выведен из биологии (тегирование и захват,
+# набухший узел), но МАТЕМАТИЧЕСКАЯ ФОРМА — копить важность повесово онлайн
+# и штрафовать уход от якоря — это ровно семейство SI/MAS. Пока мы с ними
+# не сравнились, ответить рецензенту "это не SI" нечем.
+
+
+class _AnchorRegularizer(_StrategyHooks):
+    """Общее для SI и MAS: штраф lam * sum( Omega_k * (theta_k - anchor_k)^2 ).
+
+    Буфера нет вообще — вся память о прошлом живёт в двух тензорах на
+    параметр: важность и якорь.
+    """
+
+    def __init__(self, lam: float = 1.0):
+        self.lam = lam
+        self.omega: dict = {}
+        self.anchor: dict = {}
+
+    def penalty(self, model):
+        if not self.anchor:
+            return 0.0
+        pen = None
+        for i, p in enumerate(model.parameters()):
+            if i in self.anchor:
+                term = (self.omega[i] * (p - self.anchor[i]).pow(2)).sum()
+                pen = term if pen is None else pen + term
+        return 0.0 if pen is None else self.lam * pen
+
+    def compute_loss(self, model, x, y, criterion):
+        logits = model(x)
+        return criterion(logits, y) + self.penalty(model), logits
+
+    def observe(self, x, y, logits):
+        pass   # регуляризаторы ничего не банкуют: буфера нет
+
+
+class SI(_AnchorRegularizer):
+    """Synaptic Intelligence (Zenke, Poole, Ganguli — ICML 2017).
+
+    Важность копится ПО ПУТИ во время обучения: сколько каждый вес реально
+    вложил в снижение потери. w_k += -g_k * dtheta_k на каждом шаге, затем
+    на стыке задач Omega_k += w_k / ((theta_end - theta_start)^2 + xi).
+    """
+
+    name = "si"
+
+    def __init__(self, lam: float = 1.0, xi: float = 0.1):
+        super().__init__(lam)
+        self.xi = xi
+        self._w: dict = {}
+        self._theta_start: dict = {}
+        self._theta_prev: dict = {}
+
+    def on_task_start(self, model):
+        for i, p in enumerate(model.parameters()):
+            self._theta_start[i] = p.detach().clone()
+            self._w[i] = torch.zeros_like(p)
+
+    def compute_loss(self, model, x, y, criterion):
+        for i, p in enumerate(model.parameters()):
+            self._theta_prev[i] = p.detach().clone()
+        return super().compute_loss(model, x, y, criterion)
+
+    def on_step(self, model):
+        """Копим путевой интеграл. Вызывается ПОСЛЕ opt.step(), пока
+        градиенты ещё живы (zero_grad происходит на следующей итерации)."""
+        for i, p in enumerate(model.parameters()):
+            if p.grad is None or i not in self._theta_prev:
+                continue
+            delta = p.detach() - self._theta_prev[i]
+            self._w[i] = self._w.get(i, torch.zeros_like(p)) \
+                + (-p.grad.detach() * delta)
+
+    def on_task_end(self, model, loader, device):
+        for i, p in enumerate(model.parameters()):
+            start = self._theta_start.get(i)
+            cur = p.detach().clone()
+            if start is not None and i in self._w:
+                denom = (cur - start).pow(2) + self.xi
+                add = (self._w[i] / denom).clamp(min=0)
+                self.omega[i] = self.omega.get(i, torch.zeros_like(p)) + add
+            self.anchor[i] = cur
+
+
+class MAS(_AnchorRegularizer):
+    """Memory Aware Synapses (Aljundi et al. — ECCV 2018).
+
+    Важность = чувствительность ВЫХОДА к весу, а не потери. На стыке задач
+    прогоняем данные, берём L2-норму выхода, и накапливаем |d||f||^2/dtheta|.
+    Метки при этом не нужны — важность считается без учителя.
+    """
+
+    name = "mas"
+
+    def __init__(self, lam: float = 1.0, max_batches: int = 20):
+        super().__init__(lam)
+        self.max_batches = max_batches
+
+    def on_task_end(self, model, loader, device):
+        was_training = model.training
+        model.eval()
+        acc: dict = {}
+        n = 0
+        for x, _ in loader:
+            x = x.to(device)
+            model.zero_grad()
+            out = model(x)
+            out.pow(2).sum(dim=1).mean().backward()
+            for i, p in enumerate(model.parameters()):
+                if p.grad is not None:
+                    acc[i] = acc.get(i, torch.zeros_like(p)) + p.grad.detach().abs()
+            n += 1
+            if n >= self.max_batches:
+                break
+        for i, p in enumerate(model.parameters()):
+            if i in acc:
+                self.omega[i] = self.omega.get(i, torch.zeros_like(p)) + acc[i] / max(n, 1)
+            self.anchor[i] = p.detach().clone()
+        model.zero_grad()
+        if was_training:
+            model.train()
