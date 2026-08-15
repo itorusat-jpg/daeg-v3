@@ -31,11 +31,27 @@
 !pip install -q -e .
 !python -m pytest tests/ -q | tail -3
 ```
-Результаты складывать на Drive, чтобы переживали разрыв сессии:
+### Куда пишутся результаты (ОБЯЗАТЕЛЬНАЯ структура)
+
+Одна папка = ОДИН логический блок прогона. Не сваливать всё в кучу.
+
 ```python
 from google.colab import drive; drive.mount('/content/drive')
-RES = "/content/drive/MyDrive/daeg_results_blockA"
+BASE = "/content/drive/MyDrive/DAEG_РЕЗУЛЬТАТЫ"
+RES  = f"{BASE}/2026-08-14_блокA_пилот2сида"     # своя папка на каждый блок
 ```
+
+Имена папок: `ГГГГ-ММ-ДД_блок_что-именно`, например
+`..._блокA_5сидов`, `..._блокA_свип_буфера_2000`, `..._блокA_resnet18`,
+`..._блокA_oraclefree`.
+
+**Зачем так.** Скрипт возобновляемый: он пропускает уже посчитанные
+(вариант, сид) — это спасает при обрыве сессии. Но это же и ловушка:
+если в одну папку приходят прогоны с РАЗНЫМИ гиперпараметрами, второй
+молча пропускается, и старые числа выдаются за новые. В коде это закрыто
+ключом конфигурации (`_config_tag`), папки — второй рубеж: даже если в
+ключе что-то забыли, папки физически не дадут смешать несравнимое.
+Внутри одной папки возобновление работает как задумано.
 
 ## 1. ПРЕДПОЛЁТНЫЙ SMOKE — обязателен, 0 поинтов
 
@@ -92,7 +108,7 @@ done
   --dataset cifar100 --model resnet18 \
   --variants adam hybrid_synaptic derpp er_ace \
   --seeds 0 1 2 --epochs-per-task 5 \
-  --der-buffer 500 --results-dir $RES
+  --der-buffer 500 --results-dir $BASE/2026-08-14_блокA_resnet18
 ```
 Тяжелее tinycnn в разы — запускать ПОСЛЕ A1, глядя на оставшийся бюджет.
 
@@ -106,7 +122,7 @@ done
 !python benchmarks/split_cifar_continual.py \
   --dataset cifar100 --model tinycnn \
   --variants hybrid_synaptic --seeds 0 1 2 3 4 \
-  --epochs-per-task 5 --no-task-signal --results-dir $RES
+  --epochs-per-task 5 --no-task-signal   --results-dir $BASE/2026-08-14_блокA_oraclefree
 ```
 
 ---
@@ -121,7 +137,9 @@ done
 жёсткую метрику. Это правильно.
 
 Забрать с собой: `continual_summary_cifar100.csv` и
-`continual_tasks_cifar100.csv` из всех папок.
+`continual_tasks_cifar100.csv` из КАЖДОЙ папки прогона.
+Складывать локально в `D:\Daeg projects\РЕЗУЛЬТАТЫ_ПРОГОНОВ\<то же имя>\`
+(правила — в `_ПРАВИЛА.md` там же).
 
 ## 7. Что записываем в вердикт (Шаг 8 плана)
 
