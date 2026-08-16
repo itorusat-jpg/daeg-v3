@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.abspath(
 sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..")))
 
-from split_cifar_continual import _config_tag  # noqa: E402
+from split_cifar_continual import _config_tag, _TAG_SCOPE as TAG_SCOPE  # noqa: E402
 
 DEFAULTS = dict(dataset="cifar100", epochs_per_task=5, batch=128,
                 model="tinycnn", replay_capacity=64, replay_batches=8,
@@ -83,3 +83,44 @@ def test_paths_and_resources_never_enter_the_key():
     d = dict(DEFAULTS)
     d.update(results_dir="/other", data_dir="/other", num_workers=4, smoke=True)
     assert _config_tag("adam", types.SimpleNamespace(**d), DEFAULTS) == "adam"
+
+
+def test_no_two_different_configs_share_a_key():
+    """И2 — ИНЪЕКТИВНОСТЬ ключа.
+
+    Найден реальный случай: meta_lambda и meta_rho обрезались до общего
+    префикса "meta", и два РАЗНЫХ конфига получали ОДИН ключ. Возобновление
+    молча пропустило бы второй прогон свипа.
+
+    Проверяем внутри КАЖДОГО варианта отдельно: два параметра, оба
+    применимые к нему, обязаны давать разные ключи. Параметры вне области
+    действия варианта в ключ не входят и сравнивать их бессмысленно —
+    на этом тест уже ловил сам себя дважды.
+    """
+    probe = 0.7777          # не совпадает ни с одним дефолтом
+    for variant in ("derpp", "er_ace", "si", "mas", "meta", "daeg_fisher"):
+        seen = {}
+        for nm, val in FULL_DEFAULTS.items():
+            if not isinstance(val, (int, float)) or isinstance(val, bool):
+                continue
+            scope = TAG_SCOPE.get(nm)
+            if scope is not None and variant not in scope:
+                continue        # параметр к этому варианту не относится
+            k = tag_full(variant, **{nm: probe})
+            if k == variant:
+                continue        # параметр в ключ не входит вовсе
+            assert k not in seen, (
+                f"КОЛЛИЗИЯ у {variant}: '{nm}' и '{seen[k]}' дают '{k}'")
+            seen[k] = nm
+
+
+FULL_DEFAULTS = dict(DEFAULTS)
+FULL_DEFAULTS.update(adam_lr=1e-3, meta_lambda=0.0, meta_rho=0.99,
+                     meta_floor=0.05, state_scale=1.0, rubber_scale=1.0,
+                     continuum_scale=1.0)
+
+
+def tag_full(variant, **over):
+    d = dict(FULL_DEFAULTS)
+    d.update(over)
+    return _config_tag(variant, types.SimpleNamespace(**d), FULL_DEFAULTS)

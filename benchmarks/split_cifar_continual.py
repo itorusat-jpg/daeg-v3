@@ -65,6 +65,7 @@ from daeg.resonant import ResonantDAEG  # noqa: E402
 from daeg.synaptic import SynapticConsolidator  # noqa: E402
 from daeg.replay import ReplayBuffer, sleep_consolidate  # noqa: E402
 from daeg.modulated import DAEGModulated  # noqa: E402
+from daeg.metaplastic import MetaplasticGate  # noqa: E402
 from baselines import Lion, Muon  # noqa: E402  (shared modern baselines)
 from continual_baselines import make_continual_baseline  # noqa: E402
 
@@ -148,6 +149,11 @@ def _goldbal_wrap(continuum):
 
 
 def make_variant(name: str, model: nn.Module, scales=None, adam_lr=1e-3):
+    if name == "meta":
+        # МЕТАПЛАСТИЧНОСТЬ ИЗОЛИРОВАННО: Adam + повесовой гейт.
+        # Так она напрямую сравнима с SI/MAS -- те тоже Adam+механизм,
+        # и все трое БЕЗ буфера. Это и есть наш класс.
+        return torch.optim.Adam(model.parameters(), lr=adam_lr)
     if name in ("adam", "derpp", "er_ace", "si", "mas"):
         # соперники живут в ФУНКЦИИ ПОТЕРЬ, а не в оптимизаторе:
         # им нужен обычный Adam, разница создаётся стратегией.
@@ -489,7 +495,8 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
             replay_capacity=64, replay_batches=8, dwell=None,
             task_signal=True, ewc_lambda=1.0,
             der_buffer=500, der_alpha=0.5, der_beta=0.5, der_sample_batch=32,
-            reg_lambda=1.0, scales=None, adam_lr=1e-3):
+            reg_lambda=1.0, scales=None, adam_lr=1e-3,
+            meta_lambda=0.0, meta_rho=0.99, meta_floor=0.05):
     torch.manual_seed(seed)
     np.random.seed(seed)
     # determinism: pin cudnn so seed-variance reflects the optimizer, not the
@@ -557,6 +564,17 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
             print(f"  {variant}/s{seed}: buffer={der_buffer}"
                   + (f" alpha={der_alpha} beta={der_beta}" if variant == "derpp" else ""),
                   flush=True)
+
+    # МЕТАПЛАСТИЧНОСТЬ (наш механизм, не соперник): включается либо
+    # именем варианта, либо флагом поверх любого варианта.
+    meta_on = (variant == "meta") or (meta_lambda > 0)
+    meta = None
+    if meta_on:
+        lam = meta_lambda if meta_lambda > 0 else 1.0
+        meta = MetaplasticGate(model.parameters(), lam=lam,
+                               rho=meta_rho, floor=meta_floor)
+        print(f"  {variant}/s{seed}: метапластичность lambda={lam} "
+              f"rho={meta_rho} floor={meta_floor}", flush=True)
 
     stage_counter = Counter() if hasattr(opt, "current_state") else None
 
@@ -628,10 +646,14 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                     for c, p in zip(synaptic, model.parameters()):
                         if p.grad is not None:
                             c.observe(p.grad)
+                if meta is not None:
+                    meta.before_step()
                 if isinstance(opt, ResonantDAEG):
                     opt.step(x_current=x)
                 else:
                     opt.step()
+                if meta is not None:
+                    meta.after_step()   # прижать смещение пластичностью
                 if cl_strategy is not None:
                     # SI копит путевой интеграл: ПОСЛЕ шага, до zero_grad
                     cl_strategy.on_step(model)
@@ -739,7 +761,7 @@ _TAG_SCOPE = {
     "der_beta": ("derpp",),
     "der_sample_batch": ("derpp", "er_ace"),
     "reg_lambda": ("si", "mas"),
-    "adam_lr": ("adam", "derpp", "er_ace", "si", "mas"),
+    "adam_lr": ("adam", "derpp", "er_ace", "si", "mas", "meta"),
     "state_scale": tuple(ABLATION) + ("daeg_scaled",),
     "rubber_scale": tuple(ABLATION) + ("daeg_scaled",),
     "continuum_scale": tuple(ABLATION) + ("daeg_scaled",),
@@ -773,12 +795,18 @@ def _config_tag(variant, args, defaults=None) -> str:
         scope = _TAG_SCOPE.get(name)
         if scope is not None and variant not in scope:
             continue          # чужой флаг в наш ключ не течёт
+        # ИМЯ ЦЕЛИКОМ, а не первый токен. Обрезка до первого токена давала
+        # КОЛЛИЗИЮ: meta_lambda и meta_rho оба сжимались в "meta", и два
+        # разных конфига получали ОДИН ключ -- прямое нарушение
+        # инъективности (И2), из-за которой свип молча пропускается.
+        short = name.replace("_", "")
         if isinstance(val, bool):
-            bits.append(name.replace("_", ""))          # --no-task-signal -> notasksignal
-        elif isinstance(val, float):
-            bits.append(f"{name.split('_')[0]}{val:g}")
+            bits.append(short)                      # no_task_signal -> notasksignal
+        elif name == "model":
+            bits.append(f"{val}")                   # модель говорит сама за себя
         else:
-            bits.append(f"{val}" if name == "model" else f"{name.split('_')[0]}{val}")
+            bits.append(f"{short}{val:g}" if isinstance(val, float)
+                        else f"{short}{val}")
     return variant + ("_" + "_".join(bits) if bits else "")
 
 
@@ -848,6 +876,16 @@ def main():
                     help="доля фактора РЕЗИНОВОСТИ в гейте, 0..1")
     ap.add_argument("--continuum-scale", type=float, default=1.0,
                     help="доля фактора CONTINUUM в гейте, 0..1")
+    ap.add_argument("--meta-lambda", type=float, default=0.0,
+                    help="сила метапластичности повесово. 0 = выключено. "
+                         "Отличие от SI/MAS: у них аддитивный штраф к "
+                         "потере, здесь мультипликативный гейт на смещении "
+                         "веса. Применяется ПОСЛЕ шага: умножение градиента "
+                         "под Adam сокращается и даёт мёртвый кноб.")
+    ap.add_argument("--meta-rho", type=float, default=0.99,
+                    help="инерция памяти вклада веса")
+    ap.add_argument("--meta-floor", type=float, default=0.05,
+                    help="нижняя граница пластичности: вес не замерзает")
     ap.add_argument("--adam-lr", type=float, default=1e-3,
                     help="learning rate НАШЕГО baseline Adam. Свипать так же "
                          "честно, как гиперпараметры соперников: при 1e-3 он "
@@ -911,6 +949,9 @@ def main():
                         der_sample_batch=args.der_sample_batch,
                         reg_lambda=args.reg_lambda,
                         adam_lr=args.adam_lr,
+                        meta_lambda=args.meta_lambda,
+                        meta_rho=args.meta_rho,
+                        meta_floor=args.meta_floor,
                         scales={"state": args.state_scale,
                                 "rubber": args.rubber_scale,
                                 "continuum": args.continuum_scale})
