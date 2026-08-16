@@ -14,6 +14,14 @@
 
 Отдельно платить за Class-IL не нужно. Дальше публикуем ОБА числа.
 
+**Два класса соперников, и вопросы у них разные.**
+- *С буфером* — DER++, ER-ACE. Отвечают: «догоняем ли мы методы с памятью».
+- *БЕЗ буфера* — SI (Zenke 2017), MAS (Aljundi 2018), EWC. Отвечают:
+  «лучшие ли мы в СВОЁМ классе». Наш synaptic безбуферный, поэтому именно
+  эти — прямые соперники. И честно: наш механизм выведен из биологии, но
+  математически он одного семейства с SI/MAS. Пока не сравнились, ответить
+  рецензенту «это не SI» нечем.
+
 **Главная ось сравнения — буфер.** У DER++ и ER-ACE есть буфер памяти.
 У нашего `hybrid_synaptic` его НЕТ. Победа при нулевом буфере ценнее
 победы по очкам; проигрыш по очкам при нулевом буфере — тоже результат,
@@ -118,7 +126,7 @@ print("данные на Drive, дальше срабатывает быстра
   --variants adam hybrid_synaptic daeg_fisher synaptic_replay derpp er_ace \
   --results-dir /tmp/smoke
 ```
-Все шесть имён должны отработать без `AttributeError`. Только после этого
+Все восемь имён должны отработать без `AttributeError`. Только после этого
 запускать настоящее.
 
 ---
@@ -126,7 +134,7 @@ print("данные на Drive, дальше срабатывает быстра
 ## 2. ГЛАВНЫЙ ПРОГОН — 5 сидов, tinycnn
 
 ```bash
-!python benchmarks/split_cifar_continual.py   --dataset cifar100 --model tinycnn   --variants adam hybrid_synaptic daeg_fisher synaptic_replay derpp er_ace   --seeds 0 1 2 3 4 --epochs-per-task 5   --data-dir "$DATA" --num-workers 2   --ewc-lambda 100 --der-buffer 500   --results-dir "$BASE/2026-08-14_забывание-против-DERPP-ERACE_5-сидов"
+!python benchmarks/split_cifar_continual.py   --dataset cifar100 --model tinycnn   --variants adam hybrid_synaptic daeg_fisher synaptic_replay derpp er_ace si mas   --seeds 0 1 2 3 4 --epochs-per-task 5   --data-dir "$DATA" --num-workers 2   --ewc-lambda 100 --der-buffer 500   --results-dir "$BASE/2026-08-14_забывание-против-DERPP-ERACE_5-сидов"
 ```
 - `--ewc-lambda 100` — лучшее значение из нашего честного свипа 1..1000.
 - `--der-buffer 500` — среднее стандартное; свип ниже ОБЯЗАТЕЛЕН.
@@ -144,6 +152,16 @@ for B in 200 2000; do
 done
 ```
 **В отчёт идёт ЛУЧШИЙ результат соперника, а не первый попавшийся.**
+
+### 3б. Свип силы штрафа у БЕЗБУФЕРНЫХ (то же правило честности)
+
+```bash
+for L in 0.1 10; do
+  !python benchmarks/split_cifar_continual.py --dataset cifar100 --model tinycnn --variants si mas --seeds 0 1 2 --epochs-per-task 5 --data-dir "$DATA" --num-workers 2 --reg-lambda $L --results-dir "$BASE/2026-08-16_честность-соперника_свип-lambda-$L"
+done
+```
+lambda у SI/MAS — то же, что буфер у DER++ и что lambda у EWC, которую мы
+свипали. Ненастроенный соперник обесценивает победу над ним.
 
 ## 4. БЕЗ ПОДСКАЗКИ О ЗАДАЧЕ (oracle-free, 5 сидов)
 
