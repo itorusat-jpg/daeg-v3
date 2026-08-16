@@ -1,0 +1,162 @@
+"""
+daeg/rescue.py — БУЛЕВО ПЛАТО: детектор застревания + лестница спасения
+
+────────────────────────────────────────────────────────────────────────────
+Идея Кирилла (2026-08-16): не подкручивать непрерывно, а поставить машину
+МЕЖДУ машинами. Она читает, где не так, и подставляет другое. Не подошло —
+следующее. Перебирает, пока не сядет. Точки между точками.
+
+Чем это ОТЛИЧАЕТСЯ от существующего meta_tuner (который измерен и ПРОИГРАЛ,
+0.8468 против 0.8482 без него, «worst even on its designed scenario»):
+  meta_tuner: НЕПРЕРЫВНО крутит lr по состояниям психики, всегда, даже
+              когда всё хорошо. Поэтому и мешал.
+  здесь:      МОЛЧИТ, пока обучение идёт. Срабатывает только на
+              измеренной сигнатуре ОТКАЗА и переключает режим дискретно.
+Разные механизмы, а не переформулировка.
+
+СИГНАТУРА ОТКАЗА — измерена 2026-08-16, не выдумана. Голый Adam при
+lr=1e-3 на смене задачи садится на потерю ~ln(C) (2.34 при 2.30 для
+десяти классов) и точность ровно случайную, и сам не выходит за 5 эпох.
+То есть «не учит вообще» отличимо от «учит медленно» ОДНОЗНАЧНО: потеря
+не опускается ниже случайной.
+
+ЧЕСТНАЯ РАМКА. Это КАНДИДАТ, default OFF. Он обязан выиграть на своём
+профиле (застревание) прежде чем что-то заявлять. Механизм, который
+срабатывает когда не надо, вреден — meta_tuner ровно этим и проиграл.
+────────────────────────────────────────────────────────────────────────────
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Callable, List, Optional
+
+import torch
+
+PHI_INV = 0.6180339887498949
+
+
+class StuckRescue:
+    """Замечает, что обучение стоит, и перебирает средства, пока не пойдёт.
+
+    Параметры
+    ---------
+    optimizer : оптимизатор, чей lr правим.
+    n_classes : число классов — задаёт уровень случайной потери ln(C).
+    window : сколько шагов усредняем потерю перед вердиктом.
+    margin : насколько ниже случайной должна быть потеря, чтобы считать,
+        что обучение ИДЁТ. 0.05 = на 5% ниже ln(C).
+    patience : сколько подряд окон должны показать застревание, прежде чем
+        сработать. Защита от ложной тревоги на трудном старте.
+    model : нужна только для ступеней, трогающих веса (сброс головы).
+    """
+
+    def __init__(self, optimizer, n_classes: int, window: int = 50,
+                 margin: float = 0.05, patience: int = 2,
+                 model: Optional[torch.nn.Module] = None):
+        if n_classes < 2:
+            raise ValueError(f"n_classes должно быть >= 2, дано {n_classes}")
+        if not 0.0 < margin < 1.0:
+            raise ValueError(f"margin должен быть в (0,1), дано {margin}")
+        if window < 1 or patience < 1:
+            raise ValueError("window и patience должны быть >= 1")
+        self.opt = optimizer
+        self.model = model
+        self.chance_loss = math.log(n_classes)
+        self.window = window
+        self.margin = margin
+        self.patience = patience
+
+        self._buf: List[float] = []
+        self._bad_windows = 0
+        self.rung = 0                 # какая ступень лестницы уже пройдена
+        self.fired: List[str] = []    # телеметрия: что и когда сработало
+
+        self.ladder: List[Callable[[], str]] = [
+            self._lr_down_phi,
+            self._lr_down_phi2,
+            self._reset_moments,
+            self._reinit_head,
+        ]
+
+    # ── детектор ──────────────────────────────────────────────────────
+
+    def _is_stuck(self) -> bool:
+        """Потеря НЕ опустилась заметно ниже случайной — обучения нет."""
+        mean = sum(self._buf) / len(self._buf)
+        return mean >= self.chance_loss * (1.0 - self.margin)
+
+    # ── ступени лестницы (снизу вверх по разрушительности) ────────────
+
+    def _scale_lr(self, k: float) -> None:
+        for g in self.opt.param_groups:
+            g["lr"] = g["lr"] * k
+
+    def _lr_down_phi(self) -> str:
+        self._scale_lr(PHI_INV)
+        return "lr x phi^-1"
+
+    def _lr_down_phi2(self) -> str:
+        self._scale_lr(PHI_INV ** 2)
+        return "lr x phi^-2"
+
+    def _reset_moments(self) -> str:
+        """Сбросить накопленные моменты: плохая оценка кривизны держит на дне."""
+        n = 0
+        for g in self.opt.param_groups:
+            for p in g["params"]:
+                st = self.opt.state.get(p)
+                if not st:
+                    continue
+                for key in ("exp_avg", "exp_avg_sq", "momentum_buffer"):
+                    if key in st and torch.is_tensor(st[key]):
+                        st[key].zero_()
+                        n += 1
+        return f"сброс моментов ({n} тензоров)"
+
+    @torch.no_grad()
+    def _reinit_head(self) -> str:
+        """Переинициализировать ПОСЛЕДНИЙ линейный слой — частое место смерти."""
+        if self.model is None:
+            return "сброс головы пропущен (модель не передана)"
+        last = None
+        for mod in self.model.modules():
+            if isinstance(mod, torch.nn.Linear):
+                last = mod
+        if last is None:
+            return "сброс головы пропущен (нет Linear)"
+        last.reset_parameters()
+        return "переинициализация головы"
+
+    # ── основной вход ─────────────────────────────────────────────────
+
+    def observe(self, loss: float) -> Optional[str]:
+        """Звать каждый шаг. Возвращает описание меры, если она применена."""
+        if not math.isfinite(loss):
+            loss = self.chance_loss          # NaN считаем застреванием
+        self._buf.append(float(loss))
+        if len(self._buf) < self.window:
+            return None
+        stuck = self._is_stuck()
+        self._buf.clear()
+
+        if not stuck:
+            self._bad_windows = 0
+            return None
+        self._bad_windows += 1
+        if self._bad_windows < self.patience:
+            return None
+        self._bad_windows = 0
+
+        if self.rung >= len(self.ladder):
+            return None                      # лестница исчерпана
+        action = self.ladder[self.rung]()
+        self.rung += 1
+        self.fired.append(action)
+        return action
+
+    def reset_for_new_task(self) -> None:
+        """На стыке задач лестница начинается заново: новая задача — новый шанс."""
+        self._buf.clear()
+        self._bad_windows = 0
+        self.rung = 0

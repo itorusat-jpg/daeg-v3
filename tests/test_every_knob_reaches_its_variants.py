@@ -29,15 +29,23 @@ sys.path.insert(0, os.path.abspath(
 
 from split_cifar_continual import make_variant, _TAG_SCOPE  # noqa: E402
 
-# ручки уровня оптимизатора -> как передать их в make_variant
-OPTIMIZER_KNOBS = {
-    "state_scale":     lambda v: dict(scales={"state": v}),
-    "rubber_scale":    lambda v: dict(scales={"rubber": v}),
-    "continuum_scale": lambda v: dict(scales={"continuum": v}),
-    "adam_lr":         lambda v: dict(adam_lr=v),
-}
-PROBE = {"state_scale": 0.5, "rubber_scale": 0.5,
-         "continuum_scale": 0.5, "adam_lr": 1e-4}
+# Список ручек ВЫВОДИТСЯ, а не пишется руками. Ручной список — та же
+# ошибка, что мы уже чинили этажом ниже у ключа конфигурации: я перечислял
+# поля и забыл два. Здесь перечисление устарело бы при первой новой ручке.
+# Правило (Кирилл): чинить не перечислением, а сменой материала.
+def _knob_builder(name):
+    """Как подать ручку в make_variant, выводя это из её имени."""
+    if name.endswith("_scale"):
+        factor = name[:-len("_scale")]
+        return lambda v: dict(scales={factor: v})
+    if name == "adam_lr":
+        return lambda v: dict(adam_lr=v)
+    return None          # ручка уровня цикла -- покрыта своими тестами
+
+
+OPTIMIZER_KNOBS = {k: b for k in _TAG_SCOPE
+                   if (b := _knob_builder(k)) is not None}
+PROBE = {k: (0.5 if k.endswith("_scale") else 1e-4) for k in OPTIMIZER_KNOBS}
 
 
 # Ablation-варианты, которые САМИ отключают фактор: масштабировать
