@@ -713,41 +713,59 @@ def _csv_suffix(dataset: str) -> str:
     return "" if dataset == "cifar10" else f"_{dataset}"
 
 
-def _config_tag(variant, args) -> str:
-    """Имя варианта + НЕдефолтные гиперпараметры.
+# Пути и ресурсы: на РЕЗУЛЬТАТ не влияют, в ключ не идут.
+# ВСЁ остальное идёт в ключ автоматически. Это «заплата из другого
+# материала» (Кирилл, 2026-08-16): ручное перечисление полей уже один раз
+# дало дыру — я перечислял и забыл model и epochs_per_task. Пока список
+# ведётся руками, он будет отставать от кода. Автовывод не забывает,
+# включая параметры, которых ещё нет.
+_TAG_IGNORE = {"variants", "seeds", "results_dir", "data_dir",
+               "num_workers", "smoke"}
 
-    Зачем: возобновление помнит прогон по ключу (датасет, вариант, сид) и
-    НЕ знает про гиперпараметры. Без тега свип в ту же папку молча
-    ПРОПУСКАЛСЯ бы, и старые числа выдавались бы за новые -- то есть весь
-    аргумент "мы честно настроили соперника" рушился бы незаметно.
-    Дефолты тега не получают, поэтому уже собранные CSV остаются валидными.
+# Какие аргументы к какому варианту вообще относятся: чужой флаг не должен
+# менять наш ключ. Всё, чего нет в этой карте, относится ко всем.
+_TAG_SCOPE = {
+    "der_buffer": ("derpp", "er_ace"),
+    "der_alpha": ("derpp",),
+    "der_beta": ("derpp",),
+    "der_sample_batch": ("derpp", "er_ace"),
+    "reg_lambda": ("si", "mas"),
+    "ewc_lambda": ("daeg_fisher", "arbiter", "arbiter_pw", "breath", "omnis"),
+    "replay_capacity": ("synaptic_replay", "symbiosis2"),
+    "replay_batches": ("synaptic_replay", "symbiosis2"),
+}
+
+
+def _config_tag(variant, args, defaults=None) -> str:
+    """Имя варианта + ВСЕ недефолтные параметры, влияющие на результат.
+
+    Зачем ключ вообще: возобновление помнит прогон по (датасет, вариант,
+    сид) и без тега молча ПРОПУСТИТ свип с другими гиперпараметрами,
+    выдав старые числа за новые. Это не падение, а подмена — опаснее.
+
+    Почему автовывод, а не список руками: список отстаёт от кода. Проверено
+    на себе — перечислял поля и забыл model с epochs_per_task, из-за чего
+    прогон на ResNet-18 был бы пропущен целиком.
+
+    Дефолты не тегируются, поэтому ранее собранные CSV остаются валидными.
     """
+    d = defaults if defaults is not None else _DEFAULTS
     bits = []
-    # ОСЬ ЭКСПЕРИМЕНТА: без этого прогон resnet18 в ту же папку был бы
-    # пропущен как "уже сделано" (ключ знал только датасет/вариант/сид), и
-    # мы бы приняли числа с игрушечной сетки за числа реального бэкбона.
-    if getattr(args, "model", "tinycnn") != "tinycnn":
-        bits.append(args.model)
-    if getattr(args, "epochs_per_task", 5) != 5:
-        bits.append(f"ep{args.epochs_per_task}")
-    if variant in ("derpp", "er_ace"):
-        if args.der_buffer != 500:
-            bits.append(f"buf{args.der_buffer}")
-    if variant == "derpp":
-        if args.der_alpha != 0.5:
-            bits.append(f"a{args.der_alpha:g}")
-        if args.der_beta != 0.5:
-            bits.append(f"b{args.der_beta:g}")
-    if variant in ("si", "mas"):
-        if getattr(args, "reg_lambda", 1.0) != 1.0:
-            bits.append(f"lam{args.reg_lambda:g}")
-    if variant in ("daeg_fisher", "arbiter", "arbiter_pw", "breath", "omnis"):
-        if args.ewc_lambda != 1.0:
-            bits.append(f"lam{args.ewc_lambda:g}")
-    if args.dwell is not None:
-        bits.append(f"dw{args.dwell}")
-    if args.no_task_signal:
-        bits.append("nosig")
+    for name in sorted(vars(args)):
+        if name in _TAG_IGNORE or name not in d:
+            continue
+        val = getattr(args, name)
+        if val == d[name]:
+            continue
+        scope = _TAG_SCOPE.get(name)
+        if scope is not None and variant not in scope:
+            continue          # чужой флаг в наш ключ не течёт
+        if isinstance(val, bool):
+            bits.append(name.replace("_", ""))          # --no-task-signal -> notasksignal
+        elif isinstance(val, float):
+            bits.append(f"{name.split('_')[0]}{val:g}")
+        else:
+            bits.append(f"{val}" if name == "model" else f"{name.split('_')[0]}{val}")
     return variant + ("_" + "_".join(bits) if bits else "")
 
 
@@ -763,6 +781,9 @@ def _already_done(results_dir, dataset, variant, seed) -> bool:
                     and r["variant"] == variant and int(r["seed"]) == seed):
                 return True
     return False
+
+
+_DEFAULTS = {}
 
 
 def main():
@@ -821,6 +842,8 @@ def main():
                     help="сколько примеров тянуть из буфера за шаг")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
+    global _DEFAULTS
+    _DEFAULTS = {a.dest: a.default for a in ap._actions if a.dest != 'help'}
 
     global TASKS
     TASKS = make_tasks(args.dataset)
