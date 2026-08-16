@@ -92,3 +92,41 @@ def test_unknown_factor_is_refused():
         assert False, "неизвестный фактор принят молча"
     except ValueError:
         pass
+
+
+# --- регрессия: доза обязана доезжать до ФЛАГМАНСКИХ вариантов ----------
+
+def _run_variant(name, scales=None):
+    import sys, os
+    sys.path.insert(0, os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "benchmarks")))
+    from split_cifar_continual import make_variant
+    torch.manual_seed(0)
+    m = nn.Sequential(nn.Linear(6, 16), nn.ReLU(), nn.Linear(16, 4))
+    opt = make_variant(name, m, scales=scales)
+    torch.manual_seed(1)
+    x, y = torch.randn(48, 6), torch.randint(0, 4, (48,))
+    for _ in range(30):
+        opt.zero_grad()
+        F.cross_entropy(m(x), y).backward()
+        opt.step()
+    return float(m[2].weight.detach().sum())
+
+
+def test_dose_reaches_the_flagship_variants():
+    """Реальный дефект 2026-08-16: шкалы были приделаны к AblatedDAEG, а
+    hybrid_synaptic строился на голом AdamWithDAEGModulation. Свип дозы на
+    флагмане дал ТРИ ОДИНАКОВЫХ прогона — ручка не была подключена к
+    варианту, и поинты сгорели впустую.
+    """
+    for name in ("hybrid", "hybrid_synaptic"):
+        base = _run_variant(name)
+        dosed = _run_variant(name, scales={"state": 0.5})
+        assert base != dosed, f"доза не влияет на {name} — ручка не подключена"
+
+
+def test_flagship_defaults_unchanged_byte_for_byte():
+    """Смена класса не имеет права сдвинуть уже измеренные результаты."""
+    for name in ("hybrid", "hybrid_synaptic"):
+        assert _run_variant(name) == _run_variant(
+            name, scales={"state": 1.0, "rubber": 1.0, "continuum": 1.0})

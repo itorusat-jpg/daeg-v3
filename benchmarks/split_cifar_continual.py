@@ -190,10 +190,17 @@ def make_variant(name: str, model: nn.Module, scales=None, adam_lr=1e-3):
         # so this measures the SHIPPED product mode, not just the mechanism.
         # Deliberately NOT in the loop-level synaptic list below => the
         # consolidation happens once, inside the optimizer (no double pull).
-        from daeg import AdamWithDAEGModulation
-        return AdamWithDAEGModulation(model.parameters(), lr=1e-3,
-                                      use_meta_tuner=False,
-                                      synaptic=name != "hybrid")
+        # AblatedDAEG -- это НАСЛЕДНИК AdamWithDAEGModulation, добавляющий
+        # только шкалы факторов гейта. При долях 1.0 поведение БАЙТ В БАЙТ
+        # совпадает с базовым классом (проверено тестом). Берём его, чтобы
+        # --state-scale доезжал и до флагманских hybrid*-вариантов.
+        # До 2026-08-16 здесь стоял голый AdamWithDAEGModulation, и свип дозы
+        # на hybrid_synaptic давал ТРИ ОДИНАКОВЫХ прогона: ручка была
+        # приделана к другому классу. Поинты сгорели впустую.
+        return AblatedDAEG(model.parameters(), lr=1e-3,
+                           use_meta_tuner=False,
+                           synaptic=name != "hybrid",
+                           scales=scales)
     if name in ("daeg_full", "daeg_fisher", "arbiter", "breath", "alchemy",
                 "arbiter_pw", "synaptic", "synaptic_shadow", "synaptic_replay"):
         return AblatedDAEG(model.parameters(), lr=1e-3)
@@ -762,9 +769,13 @@ _TAG_SCOPE = {
     "der_sample_batch": ("derpp", "er_ace"),
     "reg_lambda": ("si", "mas"),
     "adam_lr": ("adam", "derpp", "er_ace", "si", "mas", "meta"),
-    "state_scale": tuple(ABLATION) + ("daeg_scaled",),
-    "rubber_scale": tuple(ABLATION) + ("daeg_scaled",),
-    "continuum_scale": tuple(ABLATION) + ("daeg_scaled",),
+    # шкалы доезжают до ВСЕХ вариантов на движке DAEG, включая флагманские
+    "state_scale": tuple(ABLATION) + ("daeg_scaled", "hybrid",
+                                      "hybrid_synaptic", "hybrid_synaptic_restart"),
+    "rubber_scale": tuple(ABLATION) + ("daeg_scaled", "hybrid",
+                                       "hybrid_synaptic", "hybrid_synaptic_restart"),
+    "continuum_scale": tuple(ABLATION) + ("daeg_scaled", "hybrid",
+                                          "hybrid_synaptic", "hybrid_synaptic_restart"),
     "ewc_lambda": ("daeg_fisher", "arbiter", "arbiter_pw", "breath", "omnis"),
     "replay_capacity": ("synaptic_replay", "symbiosis2"),
     "replay_batches": ("synaptic_replay", "symbiosis2"),
