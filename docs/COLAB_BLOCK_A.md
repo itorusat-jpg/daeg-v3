@@ -200,8 +200,7 @@ lambda у SI/MAS — то же, что буфер у DER++ и что lambda у E
 ## 6. Разбор результатов
 
 ```bash
-!python benchmarks/judge_battery.py --results-dir $RES \
-  --dataset cifar100 --control hybrid_synaptic
+!python benchmarks/judge_battery.py --results-dir "$MAIN" --dataset cifar100 --control hybrid_synaptic
 ```
 Внимание: `judge_battery` смотрит ТОЛЬКО Class-IL колонки — то есть
 жёсткую метрику. Это правильно.
