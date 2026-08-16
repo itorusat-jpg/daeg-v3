@@ -46,7 +46,8 @@
 ```python
 from google.colab import drive; drive.mount('/content/drive')
 BASE = "/content/drive/MyDrive/DAEG_РЕЗУЛЬТАТЫ"
-RES  = f"{BASE}/2026-08-14_живость-конвейера_пилот-2-сида"
+PILOT = f"{BASE}/2026-08-14_живость-конвейера_пилот-2-сида"
+MAIN  = f"{BASE}/2026-08-14_забывание-против-DERPP-ERACE_5-сидов"
 ```
 
 **Имя папки называет ВОПРОС, а не команду.** Готовые имена (они же
@@ -131,10 +132,26 @@ print("данные на Drive, дальше срабатывает быстра
 
 ---
 
+## 1б. ПИЛОТ НА ДВУХ СИДАХ (~полчаса) — НЕ измерение
+
+Смысл не в цифрах, а в проверке, что конвейер живой на РЕАЛЬНЫХ данных.
+Смотреть три вещи и именно в этом порядке: инварианты держатся -> ER-ACE
+не около нуля и у SI/MAS forgetting не ровно 1.0 -> ничего не упало.
+
+```bash
+!python benchmarks/split_cifar_continual.py --dataset cifar100 --model tinycnn --variants adam hybrid_synaptic daeg_fisher synaptic_replay derpp er_ace si mas --seeds 0 1 --epochs-per-task 5 --data-dir "$DATA" --num-workers 2 --ewc-lambda 100 --der-buffer 500 --results-dir "$PILOT"
+```
+```bash
+!python benchmarks/check_invariants.py --results-dir "$PILOT" --dataset cifar100
+```
+Если что-то не так — СТОП, чиню, поинты дальше не жжём.
+
+---
+
 ## 2. ГЛАВНЫЙ ПРОГОН — 5 сидов, tinycnn
 
 ```bash
-!python benchmarks/split_cifar_continual.py   --dataset cifar100 --model tinycnn   --variants adam hybrid_synaptic daeg_fisher synaptic_replay derpp er_ace si mas   --seeds 0 1 2 3 4 --epochs-per-task 5   --data-dir "$DATA" --num-workers 2   --ewc-lambda 100 --der-buffer 500   --results-dir "$BASE/2026-08-14_забывание-против-DERPP-ERACE_5-сидов"
+!python benchmarks/split_cifar_continual.py   --dataset cifar100 --model tinycnn   --variants adam hybrid_synaptic daeg_fisher synaptic_replay derpp er_ace si mas   --seeds 0 1 2 3 4 --epochs-per-task 5   --data-dir "$DATA" --num-workers 2   --ewc-lambda 100 --der-buffer 500   --results-dir "$MAIN"
 ```
 - `--ewc-lambda 100` — лучшее значение из нашего честного свипа 1..1000.
 - `--der-buffer 500` — среднее стандартное; свип ниже ОБЯЗАТЕЛЕН.
