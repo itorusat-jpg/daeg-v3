@@ -505,8 +505,8 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
             der_buffer=500, der_alpha=0.5, der_beta=0.5, der_sample_batch=32,
             reg_lambda=1.0, scales=None, adam_lr=1e-3,
             meta_lambda=0.0, meta_rho=0.99, meta_floor=0.05,
-            rescue=False, rescue_window=50, rescue_margin=0.05,
-            rescue_patience=2):
+            rescue=False, rescue_window=30, rescue_margin=0.05,
+            rescue_patience=2, rescue_warmup=60):
     torch.manual_seed(seed)
     np.random.seed(seed)
     # determinism: pin cudnn so seed-variance reflects the optimizer, not the
@@ -589,12 +589,30 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     # БУЛЕВО ПЛАТО: молчит, пока учится; на измеренной сигнатуре отказа
     # (потеря не ниже случайной) перебирает лестницу средств.
     rescuer = None
+    if rescue and sched is not None:
+        # Два НАШИХ механизма на один lr: расписание ставит lr из своих
+        # base_lrs каждый шаг и стирает ступень лестницы до следующего
+        # окна. Это уже кусало (сон против любопытства, июль): драка своих
+        # даёт не падение, а тихо неверные числа. Лучше отказ.
+        raise ValueError(
+            f"вариант {variant} имеет расписание lr — спасение с ним "
+            f"конфликтует (расписание перезапишет ступень). Гони спасение "
+            f"на вариантах без расписания.")
     if rescue:
-        rescuer = StuckRescue(opt, n_classes=n_cls, window=rescue_window,
+        # Уровень случайности берём от ЗАДАЧИ, а не от ширины головы:
+        # голова общая на n_cls, но застревание сидит на ln(классов в задаче).
+        cls_per_task = max(2, n_cls // max(1, len(train_subsets)))
+        # Бюджет шагов на задачу — чтобы объект отказался, если не успеет.
+        steps_per_task = (len(train_subsets[0]) // batch) * epochs_per_task
+        rescuer = StuckRescue(opt, n_classes=cls_per_task, window=rescue_window,
                               margin=rescue_margin, patience=rescue_patience,
-                              model=model)
-        print(f"  {variant}/s{seed}: спасение ВКЛ (окно={rescue_window} "
-              f"запас={rescue_margin} терпение={rescue_patience})", flush=True)
+                              warmup=rescue_warmup,
+                              steps_per_task=steps_per_task, model=model)
+        print(f"  {variant}/s{seed}: спасение ВКЛ (классов в задаче="
+              f"{cls_per_task} порог={rescuer.chance_loss * (1 - rescue_margin):.3f} "
+              f"прогрев={rescue_warmup} окно={rescue_window} "
+              f"терпение={rescue_patience} шагов на задачу={steps_per_task})",
+              flush=True)
 
     stage_counter = Counter() if hasattr(opt, "current_state") else None
 
@@ -910,9 +928,14 @@ def main():
     ap.add_argument("--rescue", action="store_true",
                     help="булево плато: заметить застревание и перебрать "
                          "средства. Молчит, пока обучение идёт.")
-    ap.add_argument("--rescue-window", type=int, default=50)
+    ap.add_argument("--rescue-window", type=int, default=30)
     ap.add_argument("--rescue-margin", type=float, default=0.05)
     ap.add_argument("--rescue-patience", type=int, default=2)
+    ap.add_argument("--rescue-warmup", type=int, default=60,
+                    help="шагов на задаче без детектора: необученная сеть "
+                         "закономерно сидит на случайной потере, это старт, "
+                         "а не застревание. Слишком большой прогрев глушит "
+                         "механизм насмерть (прогон 2026-08-16).")
     ap.add_argument("--meta-lambda", type=float, default=0.0,
                     help="сила метапластичности повесово. 0 = выключено. "
                          "Отличие от SI/MAS: у них аддитивный штраф к "
@@ -990,6 +1013,7 @@ def main():
                         rescue_window=args.rescue_window,
                         rescue_margin=args.rescue_margin,
                         rescue_patience=args.rescue_patience,
+                        rescue_warmup=args.rescue_warmup,
                         meta_lambda=args.meta_lambda,
                         meta_rho=args.meta_rho,
                         meta_floor=args.meta_floor,

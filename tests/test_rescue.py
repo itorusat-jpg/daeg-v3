@@ -169,3 +169,78 @@ def test_warmup_restarts_on_new_task():
     for _ in range(50):
         assert r.observe(math.log(10)) is None, "нет прогрева после сброса"
     assert len(r.fired) == n_before
+
+
+# ── два дефекта, из-за которых прогон 2026-08-16 дал числа контроля ──────
+
+def test_chance_level_is_per_task_not_head_width():
+    """Дефект 1: уровень взяли от ширины головы (100), а не от задачи (10).
+
+    Голова общая на 100 классов, но застревание выглядит как случайность
+    ВНУТРИ своих десяти: потеря садится на ~2.34. Порог стоял на
+    ln(100)*0.95 = 4.375 — застревание под него не подходило никогда,
+    и все три сида совпали с контролем до пятого знака.
+    """
+    m, opt = _opt()
+    wrong = StuckRescue(opt, n_classes=100, window=5, patience=1, warmup=0,
+                        model=m)
+    for _ in range(50):
+        wrong.observe(2.34)
+    assert wrong.fired == [], "порог от ширины головы обязан быть слеп к 2.34"
+
+    m, opt = _opt()
+    right = StuckRescue(opt, n_classes=10, window=5, patience=1, warmup=0,
+                        model=m)
+    for _ in range(50):
+        right.observe(2.34)
+    assert right.fired, "порог от задачи обязан ловить 2.34"
+
+
+def test_unfireable_budget_is_refused_not_silent():
+    """Дефект 2: прогрев+окна не влезали в шаги задачи — механизм был нем.
+
+    195 шагов на задаче против 100 + 50*2 = 200 нужных. Молча промолчать
+    нельзя: такой CSV неотличим от честного «не помогло».
+    """
+    m, opt = _opt()
+    try:
+        StuckRescue(opt, n_classes=10, window=50, patience=2, warmup=100,
+                    steps_per_task=195, model=m)
+        assert False, "неисполнимая настройка принята молча"
+    except ValueError as e:
+        assert "195" in str(e)
+    # влезает — принимается
+    StuckRescue(opt, n_classes=10, window=30, patience=2, warmup=60,
+                steps_per_task=195, model=m)
+
+
+def test_lr_cannot_run_away_across_tasks():
+    """Ступень сбрасывается на новой задаче, lr — нет. Без дна это phi^-30.
+
+    Живой smoke 2026-08-16: ложная тревога срабатывала на КАЖДОЙ задаче и
+    накопленное снижение роняло точность от задачи к задаче — спасение
+    вырождалось в замаскированное расписание.
+    """
+    m, opt = _opt()
+    base = opt.param_groups[0]["lr"]
+    r = StuckRescue(opt, n_classes=10, window=5, patience=1, warmup=0, model=m)
+    for _ in range(10):                       # десять задач, всюду застряли
+        for _ in range(60):
+            r.observe(math.log(10))
+        r.reset_for_new_task()
+    assert r.fired, "механизм обязан был сработать"
+    floor = base * (0.6180339887498949 ** 4)
+    assert opt.param_groups[0]["lr"] >= floor * 0.999, (
+        f"lr убежал ниже дна: {opt.param_groups[0]['lr']:g} < {floor:g}")
+
+
+def test_defaults_fit_the_real_cifar100_budget():
+    """Дефолты обязаны быть исполнимы на нашем же стенде.
+
+    cifar100: 5000 картинок на задачу / batch 128 = 39 шагов * 5 эпох = 195.
+    """
+    m, opt = _opt()
+    r = StuckRescue(opt, n_classes=10, steps_per_task=195, model=m)
+    fired_at = [i for i in range(195)
+                if r.observe(2.34) is not None]
+    assert fired_at, "на дефолтах лестница обязана успевать сработать"
