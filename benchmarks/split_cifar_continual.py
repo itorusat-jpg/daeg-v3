@@ -147,7 +147,7 @@ def _goldbal_wrap(continuum):
     continuum.update = update
 
 
-def make_variant(name: str, model: nn.Module):
+def make_variant(name: str, model: nn.Module, scales=None):
     if name in ("adam", "derpp", "er_ace", "si", "mas"):
         # соперники живут в ФУНКЦИИ ПОТЕРЬ, а не в оптимизаторе:
         # им нужен обычный Adam, разница создаётся стратегией
@@ -256,7 +256,12 @@ def make_variant(name: str, model: nn.Module):
         return ResonantDAEG(model.parameters(), lr=1e-3, preserve=True)
     if name in ABLATION:
         return AblatedDAEG(model.parameters(), lr=1e-3,
-                           disable=ABLATION[name])
+                           disable=ABLATION[name], scales=scales)
+    if name == "daeg_scaled":
+        # ПРОМЕЖУТОК: не тумблер, а доли. Заведено 2026-08-16 — до этого
+        # прибор физически не мог выразить "состояния на четверть", и все
+        # вердикты кладбища выходили краевыми ПО ПОСТРОЕНИЮ.
+        return AblatedDAEG(model.parameters(), lr=1e-3, scales=scales)
     raise ValueError(f"unknown variant {name!r}")
 
 
@@ -480,7 +485,7 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
             replay_capacity=64, replay_batches=8, dwell=None,
             task_signal=True, ewc_lambda=1.0,
             der_buffer=500, der_alpha=0.5, der_beta=0.5, der_sample_batch=32,
-            reg_lambda=1.0):
+            reg_lambda=1.0, scales=None):
     torch.manual_seed(seed)
     np.random.seed(seed)
     # determinism: pin cudnn so seed-variance reflects the optimizer, not the
@@ -492,7 +497,7 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     n_cls = 100 if dataset == "cifar100" else 10
     model = (_make_resnet18(n_cls) if model_kind == "resnet18"
              else TinyCNN(n_cls)).to(device)
-    opt = make_variant(variant, model)
+    opt = make_variant(variant, model, scales=scales)
     # machine-native state rhythm experiment (Kirill): override dwell-time.
     # None = default (2, unchanged); 0/1 = states flow faster.
     if dwell is not None:
@@ -730,6 +735,9 @@ _TAG_SCOPE = {
     "der_beta": ("derpp",),
     "der_sample_batch": ("derpp", "er_ace"),
     "reg_lambda": ("si", "mas"),
+    "state_scale": tuple(ABLATION) + ("daeg_scaled",),
+    "rubber_scale": tuple(ABLATION) + ("daeg_scaled",),
+    "continuum_scale": tuple(ABLATION) + ("daeg_scaled",),
     "ewc_lambda": ("daeg_fisher", "arbiter", "arbiter_pw", "breath", "omnis"),
     "replay_capacity": ("synaptic_replay", "symbiosis2"),
     "replay_batches": ("synaptic_replay", "symbiosis2"),
@@ -826,6 +834,15 @@ def main():
                     help="skip notify_new_task() at task boundaries -- the "
                          "oracle test: does retention survive when nobody "
                          "tells the optimizer a new task started?")
+    ap.add_argument("--state-scale", type=float, default=1.0,
+                    help="доля фактора СОСТОЯНИЙ в гейте, 0..1. Было "
+                         "тумблером (0 или 1) -- вопрос 'нужны ли состояния' "
+                         "нельзя было задать иначе как да/нет. Теперь "
+                         "измеряется промежуток.")
+    ap.add_argument("--rubber-scale", type=float, default=1.0,
+                    help="доля фактора РЕЗИНОВОСТИ в гейте, 0..1")
+    ap.add_argument("--continuum-scale", type=float, default=1.0,
+                    help="доля фактора CONTINUUM в гейте, 0..1")
     ap.add_argument("--reg-lambda", type=float, default=1.0,
                     help="сила штрафа у БЕЗБУФЕРНЫХ соперников SI и MAS. "
                          "Свипать так же честно, как lambda у EWC: "
@@ -882,7 +899,10 @@ def main():
                         der_buffer=args.der_buffer, der_alpha=args.der_alpha,
                         der_beta=args.der_beta,
                         der_sample_batch=args.der_sample_batch,
-                        reg_lambda=args.reg_lambda)
+                        reg_lambda=args.reg_lambda,
+                        scales={"state": args.state_scale,
+                                "rubber": args.rubber_scale,
+                                "continuum": args.continuum_scale})
             for i in range(len(TASKS)):
                 _append(detail_csv,
                         ["dataset", "variant", "seed", "task", "acc_after",

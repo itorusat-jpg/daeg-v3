@@ -34,19 +34,54 @@ SEEDS = [0, 1, 2, 3, 4]
 
 
 class AblatedDAEG(AdamWithDAEGModulation):
-    """DAEG HYBRID with selected g_daeg factors neutralised to 1.0."""
+    """DAEG HYBRID с ПЛАВНО ослабляемыми факторами g_daeg.
 
-    def __init__(self, params, disable=(), **kw):
+    Было (до 2026-08-16): тумблер. `state_damp = 1.0 или полное значение`,
+    промежутка не существовало В ЯЗЫКЕ ПРИБОРА. Значит вопрос «нужны ли
+    состояния» можно было задать только как да/нет, а «на четверть» не
+    формулировался вообще. Все краевые вердикты кладбища — свойство
+    прибора, а не лень измерявшего.
+
+    Стало: у каждого фактора своя доля s в [0,1], а множитель тянется
+    линейно от нейтрали к полной величине:
+
+        eff = 1 + s * (полное - 1)
+
+    s=0 -> ровно 1.0 (как старое «выключено»), s=1 -> полное значение
+    (как старое «включено»). Старые вердикты воспроизводятся байт-в-байт,
+    но между ними теперь есть где стоять.
+
+    Принцип Кирилла «ловить мелкой ячеёй»: разрешение больше не
+    выбирается тумблером на входе.
+    """
+
+    _FACTORS = ("state", "rubber", "continuum")
+
+    def __init__(self, params, disable=(), scales=None, **kw):
         super().__init__(params, **kw)
-        self._disable = frozenset(disable)
+        # disable=() остаётся как сахар: выключить == доля 0.0
+        self._scale = {f: 0.0 if f in set(disable) else 1.0
+                       for f in self._FACTORS}
+        for f, v in (scales or {}).items():
+            if f not in self._scale:
+                raise ValueError(f"неизвестный фактор {f!r}; "
+                                 f"есть только {self._FACTORS}")
+            if not 0.0 <= float(v) <= 1.0:
+                raise ValueError(f"доля {f}={v} вне [0,1]")
+            self._scale[f] = float(v)
+
+    @staticmethod
+    def _lerp(full: float, s: float) -> float:
+        """От нейтрали (1.0) к полной величине. s=0 -> 1.0, s=1 -> full."""
+        return 1.0 + s * (full - 1.0)
 
     def _compute_g_daeg(self, total_norm: float) -> float:
-        state_damp = (1.0 if "state" in self._disable
-                      else STATE_DAMPING.get(self.current_state, 1.0))
-        gamma_r = (1.0 if "rubber" in self._disable
-                   else self._auto_rubber(total_norm))
-        continuum_term = (1.0 if "continuum" in self._disable
-                          else self.continuum.alpha)
+        state_damp = self._lerp(
+            STATE_DAMPING.get(self.current_state, 1.0), self._scale["state"])
+        gamma_r = self._lerp(
+            self._auto_rubber(total_norm), self._scale["rubber"])
+        continuum_term = self._lerp(
+            self.continuum.alpha, self._scale["continuum"])
         raw = state_damp * gamma_r * continuum_term
         return max(float(min(raw, 1.0)), 1e-6)
 
