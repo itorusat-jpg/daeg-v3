@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..")))
 
+import split_cifar_continual as SCC  # noqa: E402
 from split_cifar_continual import (TinyCNN, load_split_cifar, make_tasks,  # noqa: E402
                                    _accuracy, _accuracy_masked)
 
@@ -46,7 +47,17 @@ def main():
 
     torch.manual_seed(a.seed)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
-    TASKS = make_tasks("cifar100")
+
+    # КРИТИЧНО: split_cifar_continual держит TASKS МОДУЛЬНОЙ переменной,
+    # по умолчанию для cifar10, и перепривязывает её только внутри main().
+    # Мы main() не зовём -- значит обязаны перепривязать САМИ, иначе
+    # load_split_cifar нарежет данные по задачам cifar10 (по 2 класса),
+    # а маска пойдёт по задачам cifar100 (по 10) -- пересечения ноль,
+    # task-IL выйдет 0.0000 на ровном месте. Так и случилось в первой
+    # версии этой диагностики: инструмент содержал ровно тот дефект,
+    # который искал (зависимость от невидимого глобального состояния).
+    SCC.TASKS = make_tasks("cifar100")
+    TASKS = SCC.TASKS
     train_sets, test_sets = load_split_cifar(a.data_dir, False, "cifar100")
     model = TinyCNN(100).to(dev)
     opt = torch.optim.Adam(model.parameters(), lr=a.lr)
