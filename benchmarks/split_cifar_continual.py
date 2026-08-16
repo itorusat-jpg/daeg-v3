@@ -147,11 +147,15 @@ def _goldbal_wrap(continuum):
     continuum.update = update
 
 
-def make_variant(name: str, model: nn.Module, scales=None):
+def make_variant(name: str, model: nn.Module, scales=None, adam_lr=1e-3):
     if name in ("adam", "derpp", "er_ace", "si", "mas"):
         # соперники живут в ФУНКЦИИ ПОТЕРЬ, а не в оптимизаторе:
-        # им нужен обычный Adam, разница создаётся стратегией
-        return torch.optim.Adam(model.parameters(), lr=1e-3)
+        # им нужен обычный Adam, разница создаётся стратегией.
+        # --adam-lr: НАШ СОБСТВЕННЫЙ baseline тоже обязан свипаться.
+        # При зашитом 1e-3 Adam местами вообще не учил задачу (2026-08-16),
+        # из-за чего все заявки "xAdam" оказались завышены. Мы свипали
+        # гиперпараметры соперников и ни разу — свой дефолт.
+        return torch.optim.Adam(model.parameters(), lr=adam_lr)
     if name in ("derpp", "er_ace"):
         # Современные соперники по continual learning. Метод живёт в ФУНКЦИИ
         # ПОТЕРЬ (см. benchmarks/continual_baselines.py), а оптимизатор у них
@@ -485,7 +489,7 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
             replay_capacity=64, replay_batches=8, dwell=None,
             task_signal=True, ewc_lambda=1.0,
             der_buffer=500, der_alpha=0.5, der_beta=0.5, der_sample_batch=32,
-            reg_lambda=1.0, scales=None):
+            reg_lambda=1.0, scales=None, adam_lr=1e-3):
     torch.manual_seed(seed)
     np.random.seed(seed)
     # determinism: pin cudnn so seed-variance reflects the optimizer, not the
@@ -497,7 +501,7 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
     n_cls = 100 if dataset == "cifar100" else 10
     model = (_make_resnet18(n_cls) if model_kind == "resnet18"
              else TinyCNN(n_cls)).to(device)
-    opt = make_variant(variant, model, scales=scales)
+    opt = make_variant(variant, model, scales=scales, adam_lr=adam_lr)
     # machine-native state rhythm experiment (Kirill): override dwell-time.
     # None = default (2, unchanged); 0/1 = states flow faster.
     if dwell is not None:
@@ -735,6 +739,7 @@ _TAG_SCOPE = {
     "der_beta": ("derpp",),
     "der_sample_batch": ("derpp", "er_ace"),
     "reg_lambda": ("si", "mas"),
+    "adam_lr": ("adam", "derpp", "er_ace", "si", "mas"),
     "state_scale": tuple(ABLATION) + ("daeg_scaled",),
     "rubber_scale": tuple(ABLATION) + ("daeg_scaled",),
     "continuum_scale": tuple(ABLATION) + ("daeg_scaled",),
@@ -843,6 +848,11 @@ def main():
                     help="доля фактора РЕЗИНОВОСТИ в гейте, 0..1")
     ap.add_argument("--continuum-scale", type=float, default=1.0,
                     help="доля фактора CONTINUUM в гейте, 0..1")
+    ap.add_argument("--adam-lr", type=float, default=1e-3,
+                    help="learning rate НАШЕГО baseline Adam. Свипать так же "
+                         "честно, как гиперпараметры соперников: при 1e-3 он "
+                         "местами вообще не учит задачу, и все множители "
+                         "xAdam из-за этого завышены.")
     ap.add_argument("--reg-lambda", type=float, default=1.0,
                     help="сила штрафа у БЕЗБУФЕРНЫХ соперников SI и MAS. "
                          "Свипать так же честно, как lambda у EWC: "
@@ -900,6 +910,7 @@ def main():
                         der_beta=args.der_beta,
                         der_sample_batch=args.der_sample_batch,
                         reg_lambda=args.reg_lambda,
+                        adam_lr=args.adam_lr,
                         scales={"state": args.state_scale,
                                 "rubber": args.rubber_scale,
                                 "continuum": args.continuum_scale})

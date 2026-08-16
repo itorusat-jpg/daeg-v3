@@ -176,6 +176,23 @@ done
 ```
 **В отчёт идёт ЛУЧШИЙ результат соперника, а не первый попавшийся.**
 
+### 3а. СВИП НАШЕГО СОБСТВЕННОГО BASELINE — Adam (обязателен!)
+
+Найдено 2026-08-16: Adam при lr=1e-3 (наше значение во всех прогонах)
+периодически ВООБЩЕ не учит задачу — точность на обучении 0.100 при
+случайной 0.100. При 3e-4 и 1e-4 провал исчезает, поздние задачи учатся
+лучше. Значит все заявки «xAdam» измерены против местами неработающей
+конфигурации.
+
+Мы свипали гиперпараметры всех СОПЕРНИКОВ и ни разу — свой собственный
+baseline. Правило теперь симметричное: свипать ВСЕ точки сравнения.
+
+```bash
+!python benchmarks/split_cifar_continual.py --dataset cifar100 --model tinycnn --variants adam --seeds 0 1 2 --epochs-per-task 5 --data-dir "$DATA" --num-workers 2 --adam-lr 3e-4 --results-dir "$BASE/2026-08-16_свой-baseline_adam-lr-3e-4"
+!python benchmarks/split_cifar_continual.py --dataset cifar100 --model tinycnn --variants adam --seeds 0 1 2 --epochs-per-task 5 --data-dir "$DATA" --num-workers 2 --adam-lr 1e-4 --results-dir "$BASE/2026-08-16_свой-baseline_adam-lr-1e-4"
+```
+**В отчёт идёт ЛУЧШИЙ Adam.** Все множители «xAdam» пересчитываются от него.
+
 ### 3б. Свип силы штрафа у БЕЗБУФЕРНЫХ (то же правило честности)
 
 ```bash
