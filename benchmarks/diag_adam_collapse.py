@@ -30,7 +30,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..")))
 
-from split_cifar_continual import TinyCNN, load_split_cifar, make_tasks  # noqa: E402
+from split_cifar_continual import (TinyCNN, load_split_cifar, make_tasks,  # noqa: E402
+                                   _accuracy, _accuracy_masked)
 
 
 def main():
@@ -70,24 +71,43 @@ def main():
         # 1. веса конечны?
         bad = [n for n, p in model.named_parameters()
                if not torch.isfinite(p).all()]
-        # 2. сколько разных меток предсказывает
+
+        # 2. ТЕ ЖЕ функции точности, что в бенчмарке -- иначе улики
+        #    несопоставимы (в прошлой версии диагностики так и вышло)
         model.eval()
+        te_loader = DataLoader(test_sets[t], batch_size=512)
+        tr_loader = DataLoader(train_sets[t], batch_size=512)
+        acc_cil = _accuracy(model, te_loader, dev)
+        acc_til = _accuracy_masked(model, te_loader, TASKS[t], dev)
+        acc_train = _accuracy(model, tr_loader, dev)
+
+        # 3. что именно предсказывает
         preds = []
         with torch.no_grad():
-            for x, _ in DataLoader(test_sets[t], batch_size=512):
+            for x, _ in te_loader:
                 preds.append(model(x.to(dev)).argmax(1).cpu())
         preds = torch.cat(preds)
-        uniq = torch.unique(preds)
+        uniq, cnt = torch.unique(preds, return_counts=True)
+        top = uniq[cnt.argmax()].item()
+        share = float(cnt.max()) / len(preds)
 
-        print(f"задача {t}: loss={last_loss:.4f}  |grad|={gnorm:.4f}")
-        print(f"   веса не-конечные: {bad if bad else 'нет'}")
-        print(f"   разных предсказанных меток: {len(uniq)}"
-              + (f"  -> ВЫРОЖДЕНО, всегда класс {int(uniq[0])}"
-                 if len(uniq) == 1 else ""))
+        print(f"задача {t} (классы {TASKS[t][0]}..{TASKS[t][-1]}):")
+        print(f"   loss={last_loss:.4f}  |grad|={gnorm:.4f}  "
+              f"веса не-конечные: {bad if bad else 'нет'}")
+        print(f"   точность НА ОБУЧЕНИИ (class-IL): {acc_train:.4f}")
+        print(f"   точность НА ТЕСТЕ  class-IL={acc_cil:.4f}  "
+              f"task-IL={acc_til:.4f}")
+        print(f"   разных меток: {len(uniq)}, чаще всего класс {top} "
+              f"({share:.0%} предсказаний)")
+
         if bad:
-            print("   => ЧИСЛЕННАЯ РАСХОДИМОСТЬ (NaN/inf в весах)")
-        elif len(uniq) == 1:
-            print("   => СЕТЬ МЕРТВА: один класс на всё, градиент не учит")
+            print("   => РАСХОДИМОСТЬ (NaN/inf в весах)")
+        elif acc_train > 0.5 and acc_til < 0.2:
+            print("   => УЧИТ, НО НЕ ОБОБЩАЕТ либо СЛОМАНА ОЦЕНКА")
+        elif acc_train < 0.2:
+            print("   => НЕ УЧИТ ВООБЩЕ (низкая точность и на обучении)")
+        else:
+            print("   => норма")
         print()
 
 
