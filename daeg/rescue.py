@@ -53,6 +53,7 @@ class StuckRescue:
 
     def __init__(self, optimizer, n_classes: int, window: int = 50,
                  margin: float = 0.05, patience: int = 2,
+                 warmup: int = 100,
                  model: Optional[torch.nn.Module] = None):
         if n_classes < 2:
             raise ValueError(f"n_classes должно быть >= 2, дано {n_classes}")
@@ -60,12 +61,22 @@ class StuckRescue:
             raise ValueError(f"margin должен быть в (0,1), дано {margin}")
         if window < 1 or patience < 1:
             raise ValueError("window и patience должны быть >= 1")
+        if warmup < 0:
+            raise ValueError(f"warmup должен быть >= 0, дано {warmup}")
         self.opt = optimizer
         self.model = model
         self.chance_loss = math.log(n_classes)
         self.window = window
         self.margin = margin
         self.patience = patience
+        # ПРОГРЕВ. В самом начале необученная модель ЗАКОНОМЕРНО сидит на
+        # случайной потере -- это не застревание, это старт. Без прогрева
+        # детектор срабатывает на первых же шагах и калечит нормальное
+        # обучение. Поймано боевым прогоном 2026-08-16: на smoke, где Adam
+        # учился нормально, лестница вмешалась и сдвинула результат.
+        # Ровно та ложная тревога, на которой проиграл meta_tuner.
+        self.warmup = warmup
+        self._seen = 0
 
         self._buf: List[float] = []
         self._bad_windows = 0
@@ -132,6 +143,9 @@ class StuckRescue:
 
     def observe(self, loss: float) -> Optional[str]:
         """Звать каждый шаг. Возвращает описание меры, если она применена."""
+        self._seen += 1
+        if self._seen <= self.warmup:
+            return None                      # прогрев: детектор не взведён
         if not math.isfinite(loss):
             loss = self.chance_loss          # NaN считаем застреванием
         self._buf.append(float(loss))
@@ -160,3 +174,4 @@ class StuckRescue:
         self._buf.clear()
         self._bad_windows = 0
         self.rung = 0
+        self._seen = 0                       # прогрев и на новой задаче

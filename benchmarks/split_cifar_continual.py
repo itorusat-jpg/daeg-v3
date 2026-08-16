@@ -66,6 +66,7 @@ from daeg.synaptic import SynapticConsolidator  # noqa: E402
 from daeg.replay import ReplayBuffer, sleep_consolidate  # noqa: E402
 from daeg.modulated import DAEGModulated  # noqa: E402
 from daeg.metaplastic import MetaplasticGate  # noqa: E402
+from daeg.rescue import StuckRescue  # noqa: E402
 from baselines import Lion, Muon  # noqa: E402  (shared modern baselines)
 from continual_baselines import make_continual_baseline  # noqa: E402
 
@@ -503,7 +504,9 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
             task_signal=True, ewc_lambda=1.0,
             der_buffer=500, der_alpha=0.5, der_beta=0.5, der_sample_batch=32,
             reg_lambda=1.0, scales=None, adam_lr=1e-3,
-            meta_lambda=0.0, meta_rho=0.99, meta_floor=0.05):
+            meta_lambda=0.0, meta_rho=0.99, meta_floor=0.05,
+            rescue=False, rescue_window=50, rescue_margin=0.05,
+            rescue_patience=2):
     torch.manual_seed(seed)
     np.random.seed(seed)
     # determinism: pin cudnn so seed-variance reflects the optimizer, not the
@@ -583,6 +586,16 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
         print(f"  {variant}/s{seed}: метапластичность lambda={lam} "
               f"rho={meta_rho} floor={meta_floor}", flush=True)
 
+    # БУЛЕВО ПЛАТО: молчит, пока учится; на измеренной сигнатуре отказа
+    # (потеря не ниже случайной) перебирает лестницу средств.
+    rescuer = None
+    if rescue:
+        rescuer = StuckRescue(opt, n_classes=n_cls, window=rescue_window,
+                              margin=rescue_margin, patience=rescue_patience,
+                              model=model)
+        print(f"  {variant}/s{seed}: спасение ВКЛ (окно={rescue_window} "
+              f"запас={rescue_margin} терпение={rescue_patience})", flush=True)
+
     stage_counter = Counter() if hasattr(opt, "current_state") else None
 
     acc_after = []
@@ -618,6 +631,8 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
         _sm = getattr(opt, "state_manager", None)
         if task_signal and _sm is not None and hasattr(_sm, "notify_new_task"):
             _sm.notify_new_task()
+        if rescuer is not None:
+            rescuer.reset_for_new_task()       # новая задача — новый шанс
         if cl_strategy is not None:
             cl_strategy.on_task_start(model)   # SI: точка отсчёта пути
         model.train()
@@ -661,6 +676,11 @@ def run_one(variant, seed, epochs_per_task, batch, data_dir, device, smoke,
                     opt.step()
                 if meta is not None:
                     meta.after_step()   # прижать смещение пластичностью
+                if rescuer is not None:
+                    act = rescuer.observe(float(loss.detach()))
+                    if act:
+                        print(f"    [спасение] задача {t_idx + 1}: {act}",
+                              flush=True)
                 if cl_strategy is not None:
                     # SI копит путевой интеграл: ПОСЛЕ шага, до zero_grad
                     cl_strategy.on_step(model)
@@ -887,6 +907,12 @@ def main():
                     help="доля фактора РЕЗИНОВОСТИ в гейте, 0..1")
     ap.add_argument("--continuum-scale", type=float, default=1.0,
                     help="доля фактора CONTINUUM в гейте, 0..1")
+    ap.add_argument("--rescue", action="store_true",
+                    help="булево плато: заметить застревание и перебрать "
+                         "средства. Молчит, пока обучение идёт.")
+    ap.add_argument("--rescue-window", type=int, default=50)
+    ap.add_argument("--rescue-margin", type=float, default=0.05)
+    ap.add_argument("--rescue-patience", type=int, default=2)
     ap.add_argument("--meta-lambda", type=float, default=0.0,
                     help="сила метапластичности повесово. 0 = выключено. "
                          "Отличие от SI/MAS: у них аддитивный штраф к "
@@ -960,6 +986,10 @@ def main():
                         der_sample_batch=args.der_sample_batch,
                         reg_lambda=args.reg_lambda,
                         adam_lr=args.adam_lr,
+                        rescue=args.rescue,
+                        rescue_window=args.rescue_window,
+                        rescue_margin=args.rescue_margin,
+                        rescue_patience=args.rescue_patience,
                         meta_lambda=args.meta_lambda,
                         meta_rho=args.meta_rho,
                         meta_floor=args.meta_floor,
